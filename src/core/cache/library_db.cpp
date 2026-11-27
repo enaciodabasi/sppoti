@@ -1,0 +1,270 @@
+#include "core/cache/library_db.hpp"
+
+#include <sqlite3.h>
+
+#include <cctype>
+#include <memory>
+#include <utility>
+
+namespace sppoti::core {
+namespace {
+
+struct StmtDel {
+    void operator()(sqlite3_stmt* s) const noexcept {
+        if (s) sqlite3_finalize(s);
+    }
+};
+using Stmt = std::unique_ptr<sqlite3_stmt, StmtDel>;
+template <class T>
+using Res = std::expected<T, AppError>;
+
+AppError err_of(sqlite3* db) {
+    if (!db) return {-1, "Database not open", true};
+    return {sqlite3_errcode(db), sqlite3_errmsg(db) ? sqlite3_errmsg(db) : "err", true};
+}
+Res<void> exec_sql(sqlite3* db, const char* sql) {
+    if (!db) return std::unexpected(err_of(db));
+    return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK
+               ? Res<void>{}
+               : std::unexpected(err_of(db));
+}
+int bind_v(sqlite3_stmt* s, int i, std::string_view v) {
+    return sqlite3_bind_text(s, i, v.empty() ? "" : v.data(), int(v.size()), SQLITE_TRANSIENT);
+}
+int bind_v(sqlite3_stmt* s, int i, uint32_t v) { return sqlite3_bind_int64(s, i, v); }
+int bind_v(sqlite3_stmt* s, int i, size_t v) { return sqlite3_bind_int64(s, i, sqlite3_int64(v)); }
+template <typename... A>
+Res<Stmt> prep_bind(sqlite3* db, const char* sql, const A&... a) {
+    if (!db) return std::unexpected(err_of(db));
+    sqlite3_stmt* s = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &s, nullptr) != SQLITE_OK)
+        return std::unexpected(err_of(db));
+    Stmt st(s);
+    int i = 1;
+    if (!((bind_v(st.get(), i++, a) == SQLITE_OK) && ...)) return std::unexpected(err_of(db));
+    return st;
+}
+template <typename... A>
+Res<void> step(sqlite3* db, sqlite3_stmt* s, const A&... a) {
+    if (!db || !s) return std::unexpected(err_of(db));
+    sqlite3_reset(s);
+    int i = 1;
+    if (((bind_v(s, i++, a) == SQLITE_OK) && ...) && sqlite3_step(s) == SQLITE_DONE) return {};
+    return std::unexpected(err_of(db));
+}
+std::string col(sqlite3_stmt* s, int c) {
+    const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(s, c));
+    return p ? std::string(p, size_t(sqlite3_column_bytes(s, c))) : std::string{};
+}
+template <typename... A>
+Res<std::vector<Track>> read_tracks(sqlite3* db, const char* sql, const A&... a) {
+    auto s = prep_bind(db, sql, a...);
+    if (!s) return std::unexpected(s.error());
+    std::vector<Track> out;
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW)
+        out.push_back({col(s->get(), 0), col(s->get(), 1), col(s->get(), 2), col(s->get(), 3),
+                       col(s->get(), 4), col(s->get(), 5),
+                       uint32_t(sqlite3_column_int64(s->get(), 6))});
+    return rc == SQLITE_DONE ? Res<std::vector<Track>>(std::move(out))
+                             : std::unexpected(err_of(db));
+}
+template <typename Fn>
+Res<void> in_tx(sqlite3* db, Fn&& fn) {
+    if (!db) return std::unexpected(err_of(db));
+    if (auto r = exec_sql(db, "BEGIN IMMEDIATE;"); !r) return r;
+    if (auto r = fn(); !r) {
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return r;
+    }
+    return exec_sql(db, "COMMIT;");
+}
+Res<void> upsert_tracks_tx(sqlite3* db, std::span<const Track> tracks, bool liked) {
+    auto s = prep_bind(
+        db, liked ? "INSERT INTO tracks(id,uri,title,artist,album,duration_ms,art_url,added_at)"
+                    "VALUES(?,?,?,?,?,?,?,datetime('now'))"
+                    "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
+                    "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
+                    "art_url=excluded.art_url,added_at=COALESCE(tracks.added_at,excluded.added_at);"
+                  : "INSERT INTO tracks(id,uri,title,artist,album,duration_ms,art_url)"
+                    "VALUES(?,?,?,?,?,?,?)"
+                    "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
+                    "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
+                    "art_url=excluded.art_url;");
+    if (!s) return std::unexpected(s.error());
+    for (const auto& t : tracks)
+        if (auto r = step(db, s->get(), t.id, t.uri, t.title, t.artist, t.album, t.duration_ms,
+                          t.art_url);
+            !r)
+            return r;
+    return {};
+}
+constexpr const char* kSchemaSql = R"(
+PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,uri TEXT NOT NULL UNIQUE,title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,duration_ms INTEGER NOT NULL,art_url TEXT,added_at TEXT,raw_json TEXT);
+CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner TEXT NOT NULL,art_url TEXT,snapshot_id TEXT,track_count INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,position INTEGER NOT NULL,track_id TEXT NOT NULL,PRIMARY KEY(playlist_id,position),FOREIGN KEY(playlist_id)REFERENCES playlists(id)ON DELETE CASCADE,FOREIGN KEY(track_id)REFERENCES tracks(id));
+CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(title,artist,album,content='tracks',content_rowid='rowid',tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS tracks_ai AFTER INSERT ON tracks BEGIN INSERT INTO tracks_fts(rowid,title,artist,album)VALUES(new.rowid,new.title,new.artist,new.album);END;
+CREATE TRIGGER IF NOT EXISTS tracks_ad AFTER DELETE ON tracks BEGIN INSERT INTO tracks_fts(tracks_fts,rowid,title,artist,album)VALUES('delete',old.rowid,old.title,old.artist,old.album);END;
+CREATE TRIGGER IF NOT EXISTS tracks_au AFTER UPDATE ON tracks BEGIN INSERT INTO tracks_fts(tracks_fts,rowid,title,artist,album)VALUES('delete',old.rowid,old.title,old.artist,old.album);INSERT INTO tracks_fts(rowid,title,artist,album)VALUES(new.rowid,new.title,new.artist,new.album);END;)";
+
+}  // namespace
+
+LibraryDb::~LibraryDb() {
+    std::lock_guard l(mutex_);
+    if (db_) sqlite3_close_v2(db_);
+}
+LibraryDb::LibraryDb(LibraryDb&& o) noexcept {
+    std::lock_guard l(o.mutex_);
+    db_ = std::exchange(o.db_, nullptr);
+}
+LibraryDb& LibraryDb::operator=(LibraryDb&& o) noexcept {
+    if (this != &o) {
+        std::scoped_lock l(mutex_, o.mutex_);
+        if (db_) sqlite3_close_v2(db_);
+        db_ = std::exchange(o.db_, nullptr);
+    }
+    return *this;
+}
+
+Res<LibraryDb> LibraryDb::open(const std::filesystem::path& db_path) {
+    if (!db_path.parent_path().empty() && db_path != ":memory:") {
+        std::error_code ec;
+        std::filesystem::create_directories(db_path.parent_path(), ec);
+        if (ec) return std::unexpected(AppError{ec.value(), ec.message(), false});
+    }
+    sqlite3* raw = nullptr;
+    if (sqlite3_open_v2(db_path.c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                        nullptr) != SQLITE_OK) {
+        LibraryDb g(raw);
+        return std::unexpected(err_of(raw));
+    }
+    LibraryDb out(raw);
+    if (auto r = exec_sql(out.db_, kSchemaSql); !r) return std::unexpected(r.error());
+    return out;
+}
+Res<void> LibraryDb::set_meta(std::string_view key, std::string_view value) {
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(
+        db_,
+        "INSERT INTO meta(key,value)VALUES(?,?)ON CONFLICT(key)DO UPDATE SET value=excluded.value;",
+        key, value);
+    if (!s) return std::unexpected(s.error());
+    return sqlite3_step(s->get()) == SQLITE_DONE ? Res<void>{} : std::unexpected(err_of(db_));
+}
+Res<std::optional<std::string>> LibraryDb::get_meta(std::string_view key) const {
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(db_, "SELECT value FROM meta WHERE key=?;", key);
+    if (!s) return std::unexpected(s.error());
+    int rc = sqlite3_step(s->get());
+    if (rc == SQLITE_ROW) return col(s->get(), 0);
+    return rc == SQLITE_DONE ? Res<std::optional<std::string>>{std::nullopt}
+                             : std::unexpected(err_of(db_));
+}
+Res<void> LibraryDb::upsert_tracks(std::span<const Track> tracks) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] { return upsert_tracks_tx(db_, tracks, true); });
+}
+Res<void> LibraryDb::upsert_playlists(std::span<const Playlist> playlists) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&]() -> Res<void> {
+        auto s = prep_bind(
+            db_,
+            "INSERT INTO playlists(id,name,owner,art_url,snapshot_id,track_count,updated_at)"
+            "VALUES(?,?,?,?,?,?,0)ON CONFLICT(id)DO UPDATE SET name=excluded.name,"
+            "owner=excluded.owner,art_url=excluded.art_url,snapshot_id=excluded.snapshot_id,track_"
+            "count=excluded.track_count;");
+        if (!s) return std::unexpected(s.error());
+        for (const auto& p : playlists)
+            if (auto r = step(db_, s->get(), p.id, p.name, p.owner, p.art_url, p.snapshot_id,
+                              p.track_count);
+                !r)
+                return r;
+        return {};
+    });
+}
+Res<void> LibraryDb::replace_playlist_tracks(std::string_view pid, std::span<const Track> tracks) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&]() -> Res<void> {
+        if (auto r = upsert_tracks_tx(db_, tracks, false); !r) return r;
+        if (auto del = prep_bind(db_, "DELETE FROM playlist_tracks WHERE playlist_id=?;", pid);
+            !del || sqlite3_step(del->get()) != SQLITE_DONE)
+            return std::unexpected(del ? err_of(db_) : del.error());
+        auto ins = prep_bind(
+            db_, "INSERT INTO playlist_tracks(playlist_id,position,track_id)VALUES(?,?,?);");
+        if (!ins) return std::unexpected(ins.error());
+        for (size_t i = 0; i < tracks.size(); ++i)
+            if (auto r = step(db_, ins->get(), pid, i, tracks[i].id); !r) return r;
+        return {};
+    });
+}
+Res<std::vector<Playlist>> LibraryDb::load_playlists() const {
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(
+        db_, "SELECT id,name,owner,art_url,snapshot_id,track_count FROM playlists ORDER BY rowid;");
+    if (!s) return std::unexpected(s.error());
+    std::vector<Playlist> out;
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW)
+        out.push_back({col(s->get(), 0), col(s->get(), 1), col(s->get(), 2), col(s->get(), 3),
+                       col(s->get(), 4), uint32_t(sqlite3_column_int64(s->get(), 5))});
+    return rc == SQLITE_DONE ? Res<std::vector<Playlist>>(std::move(out))
+                             : std::unexpected(err_of(db_));
+}
+Res<std::vector<Track>> LibraryDb::load_liked_tracks() const {
+    std::lock_guard l(mutex_);
+    return read_tracks(db_,
+                       "SELECT id,uri,title,artist,album,art_url,duration_ms FROM tracks WHERE "
+                       "added_at IS NOT NULL "
+                       "ORDER BY rowid;");
+}
+Res<std::vector<Track>> LibraryDb::load_playlist_tracks(std::string_view pid) const {
+    std::lock_guard l(mutex_);
+    return read_tracks(db_,
+                       "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms "
+                       "FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE "
+                       "pt.playlist_id=? ORDER BY pt.position;",
+                       pid);
+}
+Res<std::vector<Track>> LibraryDb::search_tracks_fts(std::string_view query, size_t limit) const {
+    std::lock_guard l(mutex_);
+    if (!limit) return std::vector<Track>{};
+    std::string fts;
+    bool short_tok = false;
+    for (size_t i = 0; i < query.size();) {
+        while (i < query.size() && std::isspace(static_cast<unsigned char>(query[i]))) ++i;
+        size_t st = i;
+        while (i < query.size() && !std::isspace(static_cast<unsigned char>(query[i]))) ++i;
+        if (i == st) break;
+        if (i - st < 3) short_tok = true;
+        if (!fts.empty()) fts.push_back(' ');
+        fts.push_back('"');
+        for (char c : query.substr(st, i - st)) {
+            if (c == '"') fts.push_back('"');
+            fts.push_back(c);
+        }
+        fts.push_back('"');
+    }
+    if (fts.empty()) return std::vector<Track>{};
+    if (!short_tok)
+        return read_tracks(db_,
+                           "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms "
+                           "FROM tracks_fts f JOIN tracks t ON t.rowid=f.rowid WHERE tracks_fts "
+                           "MATCH ? ORDER BY bm25(tracks_fts) LIMIT ?;",
+                           fts, limit);
+    std::string pat = "%";
+    for (char c : query) {
+        if (c == '%' || c == '_' || c == '\\') pat.push_back('\\');
+        pat.push_back(c);
+    }
+    pat.push_back('%');
+    return read_tracks(db_,
+                       "SELECT id,uri,title,artist,album,art_url,duration_ms FROM tracks WHERE "
+                       "title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE ? "
+                       "ESCAPE '\\' LIMIT ?;",
+                       pat, pat, pat, limit);
+}
+
+}  // namespace sppoti::core

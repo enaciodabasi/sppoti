@@ -2,7 +2,8 @@
 id: 0004
 title: Implement OAuth PKCE auth, libsecret store, and Spotify Web API client
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0004
 branch: task/0004-oauth-and-spotify-api

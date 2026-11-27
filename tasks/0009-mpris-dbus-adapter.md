@@ -2,7 +2,8 @@
 id: 0009
 title: Implement MPRIS2 Linux D-Bus adapter and integration tests
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0009
 branch: task/0009-mpris-dbus-adapter

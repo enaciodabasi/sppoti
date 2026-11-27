@@ -2,7 +2,8 @@
 id: 0008
 title: Build Qt Quick QML three-pane dark Spotify-style desktop UI
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0008
 branch: task/0008-qml-desktop-ui
