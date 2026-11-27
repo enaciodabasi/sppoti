@@ -4,7 +4,7 @@ title: Implement Rust librespot C-FFI bridge and C++ PCM source
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0005
+worktree: .wt/sppoti-0005
 branch: task/0005-librespot-ffi-bridge
 base: main
 design: specs/sppoti-mvp/design.md

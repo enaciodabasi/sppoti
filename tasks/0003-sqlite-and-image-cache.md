@@ -4,7 +4,7 @@ title: Implement SQLite FTS5 library cache and LRU artwork cache
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0003
+worktree: .wt/sppoti-0003
 branch: task/0003-sqlite-and-image-cache
 base: main
 design: specs/sppoti-mvp/design.md

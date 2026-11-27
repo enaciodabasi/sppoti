@@ -4,7 +4,7 @@ title: Implement lock-free PipeWire audio engine and playback controller
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0002
+worktree: .wt/sppoti-0002
 branch: task/0002-audio-engine-and-playback
 base: main
 design: specs/sppoti-mvp/design.md

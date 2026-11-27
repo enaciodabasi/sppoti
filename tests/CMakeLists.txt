@@ -1,0 +1,6 @@
+find_package(GTest REQUIRED)
+include(GoogleTest)
+add_executable(types_test core/types_test.cpp)
+target_link_libraries(types_test PRIVATE sppoti_core GTest::gtest_main)
+target_compile_options(types_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(types_test)

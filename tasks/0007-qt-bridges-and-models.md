@@ -4,7 +4,7 @@ title: Implement Qt 6 QML bridges, virtualized models, and async ArtImageProvide
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0007
+worktree: .wt/sppoti-0007
 branch: task/0007-qt-bridges-and-models
 base: main
 design: specs/sppoti-mvp/design.md

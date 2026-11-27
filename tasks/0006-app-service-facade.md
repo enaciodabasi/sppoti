@@ -4,7 +4,7 @@ title: Implement AppService C++23 core facade
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0006
+worktree: .wt/sppoti-0006
 branch: task/0006-app-service-facade
 base: main
 design: specs/sppoti-mvp/design.md

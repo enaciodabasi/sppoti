@@ -4,7 +4,7 @@ title: Implement MPRIS2 Linux D-Bus adapter and integration tests
 status: todo
 writer: agy-flash
 reviewer: agy-pro
-worktree: ../wt/sppoti-0009
+worktree: .wt/sppoti-0009
 branch: task/0009-mpris-dbus-adapter
 base: main
 design: specs/sppoti-mvp/design.md
