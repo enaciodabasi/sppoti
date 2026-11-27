@@ -1,0 +1,45 @@
+#pragma once
+
+#include <expected>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/types.hpp"
+
+struct sqlite3;
+
+namespace sppoti::core {
+
+class LibraryDb {
+public:
+    static std::expected<LibraryDb, AppError> open(const std::filesystem::path& db_path);
+    ~LibraryDb();
+    LibraryDb(LibraryDb&& o) noexcept;
+    LibraryDb& operator=(LibraryDb&& o) noexcept;
+    LibraryDb(const LibraryDb&) = delete;
+    LibraryDb& operator=(const LibraryDb&) = delete;
+
+    std::expected<void, AppError> set_meta(std::string_view key, std::string_view value);
+    std::expected<std::optional<std::string>, AppError> get_meta(std::string_view key) const;
+    std::expected<void, AppError> upsert_tracks(std::span<const Track> tracks);
+    std::expected<void, AppError> upsert_playlists(std::span<const Playlist> playlists);
+    std::expected<void, AppError> replace_playlist_tracks(std::string_view pid,
+                                                          std::span<const Track> tracks);
+    std::expected<std::vector<Playlist>, AppError> load_playlists() const;
+    std::expected<std::vector<Track>, AppError> load_liked_tracks() const;
+    std::expected<std::vector<Track>, AppError> load_playlist_tracks(std::string_view pid) const;
+    std::expected<std::vector<Track>, AppError> search_tracks_fts(std::string_view query,
+                                                                  size_t limit = 100) const;
+
+private:
+    explicit LibraryDb(sqlite3* db) noexcept : db_(db) {}
+    sqlite3* db_{nullptr};
+    mutable std::mutex mutex_{};
+};
+
+}  // namespace sppoti::core

@@ -2,7 +2,8 @@
 id: 0006
 title: Implement AppService C++23 core facade
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0006
 branch: task/0006-app-service-facade

@@ -2,7 +2,8 @@
 id: 0005
 title: Implement Rust librespot C-FFI bridge and C++ PCM source
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0005
 branch: task/0005-librespot-ffi-bridge

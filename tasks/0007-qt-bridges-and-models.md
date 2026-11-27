@@ -2,7 +2,8 @@
 id: 0007
 title: Implement Qt 6 QML bridges, virtualized models, and async ArtImageProvider
 status: todo
-writer: agy-flash
+tester: agy:gemini-3.8-flash-medium
+writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
 worktree: .wt/sppoti-0007
 branch: task/0007-qt-bridges-and-models
