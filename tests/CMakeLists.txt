@@ -1,6 +1,9 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
-add_executable(types_test core/types_test.cpp)
-target_link_libraries(types_test PRIVATE sppoti_core GTest::gtest_main)
-target_compile_options(types_test PRIVATE -Wall -Wextra)
-gtest_discover_tests(types_test)
+
+foreach(test_name IN ITEMS types_test ring_buffer_test audio_engine_test playback_controller_test)
+    add_executable(${test_name} core/${test_name}.cpp)
+    target_link_libraries(${test_name} PRIVATE sppoti_core GTest::gtest_main)
+    target_compile_options(${test_name} PRIVATE -Wall -Wextra)
+    gtest_discover_tests(${test_name})
+endforeach()
