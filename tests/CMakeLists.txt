@@ -1,6 +1,6 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus)
 
 foreach(test_name IN ITEMS
     types_test
@@ -51,3 +51,18 @@ target_link_libraries(qml_smoke_test PRIVATE
 add_dependencies(qml_smoke_test workerscriptplugin)
 target_compile_options(qml_smoke_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(qml_smoke_test)
+
+add_executable(mpris_adapter_test
+    app/mpris_adapter_test.cpp
+)
+set_target_properties(mpris_adapter_test PROPERTIES AUTOMOC ON)
+target_include_directories(mpris_adapter_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(mpris_adapter_test PRIVATE
+    sppoti_models
+    Qt6::Test
+    Qt6::DBus
+    sp_bridge
+    GTest::gtest
+)
+target_compile_options(mpris_adapter_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(mpris_adapter_test)
