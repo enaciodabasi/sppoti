@@ -1,5 +1,6 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test)
 
 foreach(test_name IN ITEMS
     types_test
@@ -18,3 +19,17 @@ foreach(test_name IN ITEMS
     target_compile_options(${test_name} PRIVATE -Wall -Wextra)
     gtest_discover_tests(${test_name})
 endforeach()
+
+add_executable(models_test
+    app/models_test.cpp
+)
+set_target_properties(models_test PROPERTIES AUTOMOC ON)
+target_include_directories(models_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(models_test PRIVATE
+    sppoti_models
+    Qt6::Test
+    sp_bridge
+    GTest::gtest
+)
+target_compile_options(models_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(models_test)
