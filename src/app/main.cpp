@@ -1,3 +1,8 @@
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -5,10 +10,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QUrl>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -151,10 +152,10 @@ int main(int argc, char* argv[]) {
                 QString::fromStdString(target_host + ":" + std::to_string(target_port));
             soloist_proc = std::make_unique<QProcess>();
             soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
-            soloist_proc->start(bin, {QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
-                                      QStringLiteral("--api-key"),
-                                      QString::fromStdString(soloist_api_key),
-                                      QStringLiteral("--ws"), ws_arg});
+            soloist_proc->start(
+                bin, {QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
+                      QStringLiteral("--api-key"), QString::fromStdString(soloist_api_key),
+                      QStringLiteral("--ws"), ws_arg});
             if (soloist_proc->waitForStarted(2000)) {
                 for (int i = 0; i < 60 && !tcp_port_open(target_host, target_port); ++i) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));

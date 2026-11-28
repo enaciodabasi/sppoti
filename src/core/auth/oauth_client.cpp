@@ -205,11 +205,11 @@ std::expected<std::string, AppError> OAuthClient::listen_for_code(
         const int err = errno;
         std::cerr << "[oauth] Failed to bind loopback socket on port " << loopback_port_ << ": "
                   << std::strerror(err) << '\n';
-        return std::unexpected(
-            AppError{1003,
-                     "Failed to bind loopback socket on port " + std::to_string(loopback_port_) +
-                         ": " + std::strerror(err),
-                     false});
+        return std::unexpected(AppError{1003,
+                                        "Failed to bind loopback socket on port " +
+                                            std::to_string(loopback_port_) + ": " +
+                                            std::strerror(err),
+                                        false});
     }
     if (listen(server.get(), 1) < 0) {
         std::cerr << "[oauth] Failed to listen on loopback socket\n";

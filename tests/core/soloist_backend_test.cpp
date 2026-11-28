@@ -58,7 +58,8 @@ public:
 
     uint16_t port() const { return port_; }
 
-    bool wait_for_messages(size_t count, std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
+    bool wait_for_messages(size_t count,
+                           std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
         std::unique_lock lock(mtx_);
         return cv_.wait_for(lock, timeout, [&] { return messages_.size() >= count; });
     }
@@ -116,10 +117,11 @@ private:
                 if (::recv(cfd, &c, 1, 0) != 1) break;
                 req.push_back(c);
             }
-            const std::string resp = "HTTP/1.1 101 Switching Protocols\r\n"
-                                     "Upgrade: websocket\r\n"
-                                     "Connection: Upgrade\r\n"
-                                     "Sec-WebSocket-Accept: dummy\r\n\r\n";
+            const std::string resp =
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: dummy\r\n\r\n";
             ::send(cfd, resp.data(), resp.size(), MSG_NOSIGNAL);
 
             while (!stop_.load()) {
@@ -141,7 +143,8 @@ private:
                 }
                 if (masked) {
                     for (size_t i = 0; i < len; ++i) {
-                        payload[i] = static_cast<char>(static_cast<uint8_t>(payload[i]) ^ mask[i & 3]);
+                        payload[i] =
+                            static_cast<char>(static_cast<uint8_t>(payload[i]) ^ mask[i & 3]);
                     }
                 }
                 if (opcode == 0x1) {
@@ -238,7 +241,8 @@ TEST(SoloistBackendTest, SendsExpectedTransportCommandsAndHandlesEvents) {
 
     {
         std::unique_lock lock(err_mtx);
-        ASSERT_TRUE(err_cv.wait_for(lock, std::chrono::seconds(2), [&] { return !last_error.empty(); }));
+        ASSERT_TRUE(
+            err_cv.wait_for(lock, std::chrono::seconds(2), [&] { return !last_error.empty(); }));
     }
     EXPECT_EQ(last_error, "Device not paired");
     EXPECT_EQ(ended_count.load(), 1);

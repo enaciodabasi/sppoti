@@ -209,8 +209,8 @@ std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest re
         } catch (...) {
         }
 
-        std::cerr << "[spotify_api] Request failed with HTTP " << res->status_code << " (" << req.url
-                  << "): " << err_msg << '\n';
+        std::cerr << "[spotify_api] Request failed with HTTP " << res->status_code << " ("
+                  << req.url << "): " << err_msg << '\n';
         return std::unexpected(AppError{res->status_code, std::move(err_msg), false});
     }
 }
@@ -309,13 +309,11 @@ std::expected<std::vector<Track>, AppError> SpotifyApi::get_playlist_tracks(
     };
     const std::string encoded_id = url_encode(playlist_id);
     const std::string query = "?limit=" + std::to_string(page_limit) + "&offset=0";
-    auto res = paginate<Track>("https://api.spotify.com/v1/playlists/" + encoded_id + "/items" +
-                                   query,
-                               extract_item);
+    auto res = paginate<Track>(
+        "https://api.spotify.com/v1/playlists/" + encoded_id + "/items" + query, extract_item);
     if (!res && res.error().code == 404) {
-        res = paginate<Track>("https://api.spotify.com/v1/playlists/" + encoded_id + "/tracks" +
-                                  query,
-                              extract_item);
+        res = paginate<Track>(
+            "https://api.spotify.com/v1/playlists/" + encoded_id + "/tracks" + query, extract_item);
     }
     if (!res && res.error().code == 403) {
         return std::unexpected(

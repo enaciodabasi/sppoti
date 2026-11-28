@@ -32,8 +32,8 @@ std::string trim_copy(std::string_view s) {
 
 std::string base64_encode(const uint8_t* data, size_t len) {
     std::string out(((len + 2) / 3) * 4, '\0');
-    const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(out.data()), data,
-                                  static_cast<int>(len));
+    const int n =
+        EVP_EncodeBlock(reinterpret_cast<unsigned char*>(out.data()), data, static_cast<int>(len));
     if (n < 0) return {};
     out.resize(static_cast<size_t>(n));
     return out;
@@ -218,16 +218,17 @@ bool SoloistPlaybackBackend::ensure_connected() {
         return false;
     }
     const std::string ws_key = base64_encode(nonce.data(), nonce.size());
-    const std::string req = "GET / HTTP/1.1\r\n"
-                            "Host: " +
-                            host + ":" + port_s +
-                            "\r\n"
-                            "Upgrade: websocket\r\n"
-                            "Connection: Upgrade\r\n"
-                            "Sec-WebSocket-Key: " +
-                            ws_key +
-                            "\r\n"
-                            "Sec-WebSocket-Version: 13\r\n\r\n";
+    const std::string req =
+        "GET / HTTP/1.1\r\n"
+        "Host: " +
+        host + ":" + port_s +
+        "\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: " +
+        ws_key +
+        "\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
 
     if (!write_all(fd, reinterpret_cast<const uint8_t*>(req.data()), req.size())) {
         ::close(fd);
