@@ -1,0 +1,331 @@
+#include "core/api/spotify_api.hpp"
+
+#include <strings.h>
+
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include <thread>
+
+namespace sppoti::core {
+namespace {
+
+std::string get_string(const nlohmann::json& j, std::string_view key,
+                       std::string default_val = "") {
+    if (j.contains(key) && j[key].is_string()) {
+        return j[key].get<std::string>();
+    }
+    return default_val;
+}
+
+uint32_t get_uint32(const nlohmann::json& j, std::string_view key, uint32_t default_val = 0) {
+    if (j.contains(key)) {
+        if (j[key].is_number_unsigned()) return j[key].get<uint32_t>();
+        if (j[key].is_number()) return static_cast<uint32_t>(j[key].get<int64_t>());
+    }
+    return default_val;
+}
+
+std::string extract_image_url(const nlohmann::json& j) {
+    if (j.contains("images") && j["images"].is_array() && !j["images"].empty()) {
+        const auto& img0 = j["images"][0];
+        if (img0.is_object() && img0.contains("url") && img0["url"].is_string()) {
+            return img0["url"].get<std::string>();
+        }
+    }
+    return "";
+}
+
+std::string extract_artist_name(const nlohmann::json& j) {
+    if (j.contains("artists") && j["artists"].is_array() && !j["artists"].empty()) {
+        const auto& a0 = j["artists"][0];
+        if (a0.is_object() && a0.contains("name") && a0["name"].is_string()) {
+            return a0["name"].get<std::string>();
+        }
+    }
+    return "";
+}
+
+Track parse_track(const nlohmann::json& track_json) {
+    Track t;
+    t.id = get_string(track_json, "id");
+    t.uri = get_string(track_json, "uri");
+    t.title = get_string(track_json, "name");
+    t.duration_ms = get_uint32(track_json, "duration_ms");
+    t.artist = extract_artist_name(track_json);
+    if (track_json.contains("album") && track_json["album"].is_object()) {
+        t.album = get_string(track_json["album"], "name");
+        t.art_url = extract_image_url(track_json["album"]);
+    }
+    return t;
+}
+
+Playlist parse_playlist(const nlohmann::json& pl_json) {
+    Playlist p;
+    p.id = get_string(pl_json, "id");
+    p.name = get_string(pl_json, "name");
+    p.snapshot_id = get_string(pl_json, "snapshot_id");
+    if (pl_json.contains("owner") && pl_json["owner"].is_object()) {
+        const auto& owner = pl_json["owner"];
+        std::string display_name = get_string(owner, "display_name");
+        p.owner = !display_name.empty() ? display_name : get_string(owner, "id");
+    }
+    if (pl_json.contains("tracks") && pl_json["tracks"].is_object()) {
+        p.track_count = get_uint32(pl_json["tracks"], "total");
+    }
+    p.art_url = extract_image_url(pl_json);
+    return p;
+}
+
+Album parse_album(const nlohmann::json& alb_json) {
+    Album a;
+    a.id = get_string(alb_json, "id");
+    a.uri = get_string(alb_json, "uri");
+    a.name = get_string(alb_json, "name");
+    a.release_date = get_string(alb_json, "release_date");
+    a.total_tracks = get_uint32(alb_json, "total_tracks");
+    a.artist = extract_artist_name(alb_json);
+    a.art_url = extract_image_url(alb_json);
+    return a;
+}
+
+Artist parse_artist(const nlohmann::json& art_json) {
+    Artist a;
+    a.id = get_string(art_json, "id");
+    a.uri = get_string(art_json, "uri");
+    a.name = get_string(art_json, "name");
+    a.image_url = extract_image_url(art_json);
+    return a;
+}
+
+template <typename T, typename Fn>
+void extract_items(const nlohmann::json& root, std::string_view key, std::vector<T>& out, Fn&& fn) {
+    if (root.contains(key) && root[key].contains("items") && root[key]["items"].is_array()) {
+        for (const auto& item : root[key]["items"]) {
+            if (item.is_object()) out.push_back(fn(item));
+        }
+    }
+}
+
+}  // namespace
+
+SpotifyApi::SpotifyApi(std::shared_ptr<IHttpClient> http, std::shared_ptr<OAuthClient> oauth)
+    : http_(std::move(http)), oauth_(std::move(oauth)) {}
+
+void SpotifyApi::set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn) {
+    sleep_fn_ = std::move(sleep_fn);
+}
+
+std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest req) {
+    auto token = oauth_->get_access_token();
+    if (!token) return std::unexpected(token.error());
+
+    auto set_auth_header = [](HttpRequest& r, const std::string& tok) {
+        for (auto& [k, v] : r.headers) {
+            if (k == "Authorization") {
+                v = "Bearer " + tok;
+                return;
+            }
+        }
+        r.headers.emplace_back("Authorization", "Bearer " + tok);
+    };
+
+    set_auth_header(req, *token);
+
+    bool refreshed = false;
+    int retry_429_count = 0;
+    static constexpr int kMax429Retries = 5;
+
+    while (true) {
+        auto res = http_->send(req);
+        if (!res) {
+            std::cerr << "[spotify_api] HTTP send failed\n";
+            return res;
+        }
+
+        if (res->status_code == 401) {
+            if (refreshed) {
+                std::cerr << "[spotify_api] 401 persistent after refresh\n";
+                return std::unexpected(
+                    AppError{401, "Spotify API returned 401 after token refresh", false});
+            }
+            refreshed = true;
+            auto refreshed_tokens = oauth_->refresh_tokens(*token);
+            if (!refreshed_tokens) {
+                std::cerr << "[spotify_api] Token refresh failed on 401\n";
+                return std::unexpected(refreshed_tokens.error());
+            }
+            *token = refreshed_tokens->access_token;
+            set_auth_header(req, *token);
+            continue;
+        }
+
+        if (res->status_code == 429) {
+            if (++retry_429_count > kMax429Retries) {
+                std::cerr << "[spotify_api] HTTP 429 retry limit exhausted\n";
+                return std::unexpected(
+                    AppError{429, "Spotify API rate limit retries exhausted", true});
+            }
+            long retry_after_sec = 1;
+            for (const auto& [k, v] : res->headers) {
+                if (k.size() == 11 && strcasecmp(k.c_str(), "Retry-After") == 0) {
+                    try {
+                        retry_after_sec = std::stol(v);
+                    } catch (...) {
+                        retry_after_sec = 1;
+                    }
+                    break;
+                }
+            }
+            if (retry_after_sec <= 0) retry_after_sec = 1;
+            if (retry_after_sec > 30) retry_after_sec = 30;
+
+            auto delay = std::chrono::milliseconds(retry_after_sec * 1000);
+            if (sleep_fn_)
+                sleep_fn_(delay);
+            else
+                std::this_thread::sleep_for(delay);
+            continue;
+        }
+
+        if (res->status_code >= 200 && res->status_code < 300) {
+            return *res;
+        }
+
+        std::string err_msg =
+            "Spotify API request failed with HTTP " + std::to_string(res->status_code);
+        try {
+            auto j = nlohmann::json::parse(res->body);
+            if (j.contains("error")) {
+                if (j["error"].is_object() && j["error"].contains("message") &&
+                    j["error"]["message"].is_string()) {
+                    err_msg = j["error"]["message"].get<std::string>();
+                } else if (j["error"].is_string()) {
+                    err_msg = j["error"].get<std::string>();
+                }
+            }
+        } catch (...) {
+        }
+
+        std::cerr << "[spotify_api] Request failed with HTTP " << res->status_code << '\n';
+        return std::unexpected(AppError{res->status_code, std::move(err_msg), false});
+    }
+}
+
+template <typename T, typename Fn>
+std::expected<std::vector<T>, AppError> SpotifyApi::paginate(std::string url, Fn&& extract_fn) {
+    std::vector<T> all_items;
+    size_t page_count = 0;
+    static constexpr size_t kMaxPages = 500;
+
+    while (!url.empty()) {
+        if (++page_count > kMaxPages) {
+            std::cerr << "[spotify_api] Pagination exceeded maximum page limit (500)\n";
+            return std::unexpected(AppError{1019, "Pagination exceeded maximum page limit", false});
+        }
+        if (!url.starts_with("https://api.spotify.com/")) {
+            std::cerr << "[spotify_api] Insecure pagination URL rejected\n";
+            return std::unexpected(AppError{
+                1020, "Invalid pagination URL: must start with https://api.spotify.com/", false});
+        }
+
+        HttpRequest req{"GET", url};
+        auto res = send_with_retry(req);
+        if (!res) return std::unexpected(res.error());
+
+        try {
+            auto j = nlohmann::json::parse(res->body);
+            if (j.contains("items") && j["items"].is_array()) {
+                for (const auto& item : j["items"]) {
+                    extract_fn(item, all_items);
+                }
+            }
+
+            if (j.contains("next") && !j["next"].is_null() && j["next"].is_string()) {
+                url = j["next"].get<std::string>();
+            } else {
+                url.clear();
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[spotify_api] Failed to parse paginated response\n";
+            return std::unexpected(AppError{
+                1018, "Failed to parse paginated response: " + std::string(e.what()), false});
+        }
+    }
+
+    return all_items;
+}
+
+std::expected<std::string, AppError> SpotifyApi::get_current_user_display_name() {
+    HttpRequest req{"GET", "https://api.spotify.com/v1/me"};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        std::string display_name = get_string(j, "display_name");
+        if (!display_name.empty()) return display_name;
+        std::string id = get_string(j, "id");
+        if (!id.empty()) return id;
+        return std::string("User");
+    } catch (const std::exception& e) {
+        std::cerr << "[spotify_api] Failed to parse user profile\n";
+        return std::unexpected(AppError{
+            1017, "Failed to parse Spotify user profile: " + std::string(e.what()), false});
+    }
+}
+
+std::expected<std::vector<Track>, AppError> SpotifyApi::get_liked_tracks(uint32_t page_limit) {
+    return paginate<Track>(
+        "https://api.spotify.com/v1/me/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
+        [](const nlohmann::json& item, std::vector<Track>& out) {
+            if (item.contains("track") && item["track"].is_object()) {
+                out.push_back(parse_track(item["track"]));
+            }
+        });
+}
+
+std::expected<std::vector<Playlist>, AppError> SpotifyApi::get_user_playlists(uint32_t page_limit) {
+    return paginate<Playlist>(
+        "https://api.spotify.com/v1/me/playlists?limit=" + std::to_string(page_limit) + "&offset=0",
+        [](const nlohmann::json& item, std::vector<Playlist>& out) {
+            if (item.is_object()) {
+                out.push_back(parse_playlist(item));
+            }
+        });
+}
+
+std::expected<std::vector<Track>, AppError> SpotifyApi::get_playlist_tracks(
+    std::string_view playlist_id, uint32_t page_limit) {
+    return paginate<Track>("https://api.spotify.com/v1/playlists/" + url_encode(playlist_id) +
+                               "/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
+                           [](const nlohmann::json& item, std::vector<Track>& out) {
+                               if (item.contains("track") && item["track"].is_object()) {
+                                   out.push_back(parse_track(item["track"]));
+                               }
+                           });
+}
+
+std::expected<SearchResults, AppError> SpotifyApi::search(std::string_view query, uint32_t limit) {
+    std::string url = "https://api.spotify.com/v1/search?q=" + url_encode(query) +
+                      "&type=track,album,artist,playlist&limit=" + std::to_string(limit);
+
+    HttpRequest req{"GET", url};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        SearchResults results;
+        extract_items(j, "tracks", results.tracks, parse_track);
+        extract_items(j, "albums", results.albums, parse_album);
+        extract_items(j, "artists", results.artists, parse_artist);
+        extract_items(j, "playlists", results.playlists, parse_playlist);
+        return results;
+    } catch (const std::exception& e) {
+        std::cerr << "[spotify_api] Failed to parse search results\n";
+        return std::unexpected(
+            AppError{1021, "Failed to parse search results: " + std::string(e.what()), false});
+    }
+}
+
+}  // namespace sppoti::core

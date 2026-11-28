@@ -8,6 +8,8 @@ foreach(test_name IN ITEMS
     playback_controller_test
     library_db_test
     image_cache_test
+    oauth_test
+    spotify_api_test
 )
     add_executable(${test_name} core/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE sppoti_core GTest::gtest_main)
