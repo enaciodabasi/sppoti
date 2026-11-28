@@ -33,3 +33,21 @@ target_link_libraries(models_test PRIVATE
 )
 target_compile_options(models_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(models_test)
+
+add_executable(qml_smoke_test
+    app/qml_smoke_test.cpp
+)
+set_target_properties(qml_smoke_test PROPERTIES AUTOMOC ON)
+target_include_directories(qml_smoke_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(qml_smoke_test PRIVATE SPPOTI_QML_IMPORT_DIR="${CMAKE_BINARY_DIR}/qml_imports")
+target_link_libraries(qml_smoke_test PRIVATE
+    sppoti_models
+    Qt6::Test
+    Qt6::Qml
+    Qt6::Quick
+    sp_bridge
+    GTest::gtest
+)
+add_dependencies(qml_smoke_test workerscriptplugin)
+target_compile_options(qml_smoke_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(qml_smoke_test)
