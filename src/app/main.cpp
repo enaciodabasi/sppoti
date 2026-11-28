@@ -9,6 +9,7 @@
 #include "app/models/art_image_provider.hpp"
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
+#include "app/platform/mpris_adapter.hpp"
 #include "core/api/http_client.hpp"
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
@@ -52,6 +53,7 @@ int main(int argc, char* argv[]) {
     auto app_service = std::make_shared<sppoti::core::AppService>(std::move(deps));
     sppoti::app::PlayerBridge player_bridge(app_service);
     sppoti::app::LibraryBridge library_bridge(app_service);
+    sppoti::app::MprisAdapter mpris_adapter(app_service);
 
     QQmlApplicationEngine engine;
 #ifdef SPPOTI_QML_IMPORT_DIR
