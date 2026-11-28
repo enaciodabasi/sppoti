@@ -78,3 +78,18 @@ if(SPPOTI_ENABLE_LIBRESPOT)
 endif()
 target_compile_options(mpris_adapter_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(mpris_adapter_test)
+
+add_executable(soloist_updater_test
+    app/soloist_updater_test.cpp
+)
+target_include_directories(soloist_updater_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(soloist_updater_test PRIVATE
+    sppoti_models
+    Qt6::Core
+    GTest::gtest
+)
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_link_libraries(soloist_updater_test PRIVATE sp_bridge)
+endif()
+target_compile_options(soloist_updater_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(soloist_updater_test)

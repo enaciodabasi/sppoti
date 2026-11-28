@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QPixmapCache>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -28,6 +29,7 @@
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/platform/mpris_adapter.hpp"
+#include "app/platform/soloist_updater.hpp"
 #include "app/ui/main_window.hpp"
 #include "app/ui/theme.hpp"
 #include "core/api/http_client.hpp"
@@ -177,32 +179,109 @@ int main(int argc, char* argv[]) {
 
         if (!tcp_port_open(target_host, target_port) && !soloist_api_key.empty()) {
             const char* env_bin = std::getenv("SPPOTI_SOLOIST_BIN");
-            const QString bin =
-                (env_bin && *env_bin) ? QString::fromUtf8(env_bin) : QStringLiteral("soloist");
+            const std::string env_bin_str = (env_bin && *env_bin) ? std::string(env_bin) : "";
+            const QString sys_found = QStandardPaths::findExecutable(QStringLiteral("soloist"));
+            const fs::path managed_bin = sppoti::app::SoloistUpdater::managedBinaryPath(app_data);
+            const std::string dl_url = sppoti::app::SoloistUpdater::downloadUrlForCurrentArch();
+
+            fs::path bin_path = sppoti::app::SoloistUpdater::resolveBinary(
+                app_data, env_bin_str,
+                sys_found.isEmpty() ? fs::path{} : fs::path(sys_found.toStdString()));
+
+            auto download_latest = [&]() -> bool {
+                std::cerr << "[soloist] Downloading latest Soloist build from " << dl_url
+                          << "...\n";
+                sppoti::core::CurlHttpClient dl_http(60);
+                auto installed =
+                    sppoti::app::SoloistUpdater::downloadAndInstall(managed_bin, dl_url, dl_http);
+                if (!installed) {
+                    std::cerr << "[soloist] Auto-update failed: " << installed.error().message
+                              << '\n';
+                    return false;
+                }
+                bin_path = *installed;
+                std::cerr << "[soloist] Installed updated binary to " << bin_path.string() << '\n';
+                return true;
+            };
+
+            if (bin_path.empty() && env_bin_str.empty()) {
+                download_latest();
+            }
+
             const QString ws_arg =
                 QString::fromStdString(target_host + ":" + std::to_string(target_port));
-            soloist_proc = std::make_unique<QProcess>();
-            soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
-            soloist_proc->start(
-                bin, {QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
-                      QStringLiteral("--api-key"), QString::fromStdString(soloist_api_key),
-                      QStringLiteral("--ws"), ws_arg});
-            if (soloist_proc->waitForStarted(2000)) {
-                for (int i = 0; i < 60 && !tcp_port_open(target_host, target_port); ++i) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const QStringList soloist_args = {
+                QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
+                QStringLiteral("--api-key"),     QString::fromStdString(soloist_api_key),
+                QStringLiteral("--ws"),          ws_arg};
+
+            auto launch_soloist = [&]() -> int {
+                soloist_proc = std::make_unique<QProcess>();
+                soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
+                soloist_proc->start(QString::fromStdString(bin_path.string()), soloist_args);
+                if (!soloist_proc->waitForStarted(2000)) {
+                    std::cerr << "[soloist] Failed to auto-launch '" << bin_path.string()
+                              << "': " << soloist_proc->errorString().toStdString() << '\n';
+                    soloist_proc.reset();
+                    return -1;
                 }
+                for (int i = 0; i < 60 && !tcp_port_open(target_host, target_port); ++i) {
+                    if (soloist_proc->waitForFinished(50)) {
+                        const int code = soloist_proc->exitCode();
+                        soloist_proc.reset();
+                        return code;
+                    }
+                }
+                return 0;
+            };
+
+            int launch_rc = bin_path.empty() ? -1 : launch_soloist();
+            if (launch_rc == sppoti::app::SoloistUpdater::kExpiredExitCode && env_bin_str.empty()) {
+                std::cerr << "[soloist] Binary expired (exit code 10), updating...\n";
+                if (download_latest()) {
+                    launch_rc = launch_soloist();
+                }
+            }
+
+            if (soloist_proc) {
                 soloist_cfg.host = target_host;
                 soloist_cfg.port = target_port;
+
                 QObject::connect(&app, &QCoreApplication::aboutToQuit, [&soloist_proc]() {
                     if (soloist_proc && soloist_proc->state() != QProcess::NotRunning) {
                         soloist_proc->terminate();
                         if (!soloist_proc->waitForFinished(2000)) soloist_proc->kill();
                     }
                 });
-            } else {
-                std::cerr << "[soloist] Failed to auto-launch '" << bin.toStdString()
-                          << "': " << soloist_proc->errorString().toStdString() << '\n';
-                soloist_proc.reset();
+
+                // Proactive background refresh when binary is >= 75 days old (90-day TTL).
+                if (env_bin_str.empty()) {
+                    const char* force_env = std::getenv("SPPOTI_SOLOIST_FORCE_UPDATE");
+                    const bool force_update = (force_env && std::string_view(force_env) == "1");
+                    const auto build_ts =
+                        sppoti::app::SoloistUpdater::queryBuildTimestamp(bin_path);
+                    const int64_t now_ts = std::chrono::duration_cast<std::chrono::seconds>(
+                                               std::chrono::system_clock::now().time_since_epoch())
+                                               .count();
+                    if (force_update || (build_ts && sppoti::app::SoloistUpdater::isExpiringSoon(
+                                                         *build_ts, now_ts))) {
+                        QThreadPool::globalInstance()->start([managed_bin, dl_url]() {
+                            std::cerr << "[soloist] Build is nearing 90-day expiry; refreshing in "
+                                         "background...\n";
+                            sppoti::core::CurlHttpClient bg_http(60);
+                            auto res = sppoti::app::SoloistUpdater::downloadAndInstall(
+                                managed_bin, dl_url, bg_http);
+                            if (res) {
+                                std::cerr << "[soloist] Background update ready at "
+                                          << res->string() << '\n';
+                            } else {
+                                std::cerr
+                                    << "[soloist] Background update failed: " << res.error().message
+                                    << '\n';
+                            }
+                        });
+                    }
+                }
             }
         }
         deps.playback_backend =

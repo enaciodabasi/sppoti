@@ -1,3 +1,5 @@
+#include "app/platform/mpris_adapter.hpp"
+
 #include <gtest/gtest.h>
 
 #include <QByteArray>
@@ -28,7 +30,6 @@
 #include <string_view>
 #include <vector>
 
-#include "app/platform/mpris_adapter.hpp"
 #include "core/api/http_client.hpp"
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
@@ -110,8 +111,9 @@ std::vector<sppoti::core::Track> make_test_tracks(size_t count) {
 
 bool wait_for_condition(std::function<bool()> condition, int timeout_ms = 3000) {
     const auto start = std::chrono::steady_clock::now();
-    while (std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - start).count() < timeout_ms) {
+    while (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                 start)
+               .count() < timeout_ms) {
         if (condition()) return true;
         QTest::qWait(20);
     }
@@ -129,8 +131,7 @@ public:
     QList<Record> records;
 
 public Q_SLOTS:
-    void onPropertiesChanged(const QString& iface,
-                             const QVariantMap& changed,
+    void onPropertiesChanged(const QString& iface, const QVariantMap& changed,
                              const QStringList& invalidated) {
         records.append({iface, changed, invalidated});
     }
@@ -142,9 +143,7 @@ public:
     QList<qlonglong> positions;
 
 public Q_SLOTS:
-    void onSeeked(qlonglong position) {
-        positions.append(position);
-    }
+    void onSeeked(qlonglong position) { positions.append(position); }
 };
 
 }  // namespace
@@ -167,9 +166,8 @@ TEST(MprisAdapterTest, AC1_RegistersMprisServiceAndExposesRootProperties) {
     auto app_service = make_test_app_service(test_dir);
     MprisAdapter adapter(app_service, bus);
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return bus.interface()->isServiceRegistered(kMprisService).value();
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return bus.interface()->isServiceRegistered(kMprisService).value(); }));
 
     QDBusInterface root_iface(kMprisService, kMprisObjectPath, kRootInterface, bus);
     ASSERT_TRUE(root_iface.isValid()) << root_iface.lastError().message().toStdString();
@@ -222,13 +220,10 @@ TEST(MprisAdapterTest, AC1_UpdatesPlaybackStatusAndMetadataAndEmitsPropertiesCha
     MprisAdapter adapter(app_service, bus);
 
     PropertiesChangedSpy prop_spy;
-    const bool connected = bus.connect(
-        QString::fromLatin1(kMprisService),
-        QString::fromLatin1(kMprisObjectPath),
-        QString::fromLatin1(kPropertiesInterface),
-        QStringLiteral("PropertiesChanged"),
-        &prop_spy,
-        SLOT(onPropertiesChanged(QString,QVariantMap,QStringList)));
+    const bool connected =
+        bus.connect(QString::fromLatin1(kMprisService), QString::fromLatin1(kMprisObjectPath),
+                    QString::fromLatin1(kPropertiesInterface), QStringLiteral("PropertiesChanged"),
+                    &prop_spy, SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
     ASSERT_TRUE(connected);
 
     const auto tracks = make_test_tracks(3);
@@ -237,9 +232,8 @@ TEST(MprisAdapterTest, AC1_UpdatesPlaybackStatusAndMetadataAndEmitsPropertiesCha
     QDBusInterface player_iface(kMprisService, kMprisObjectPath, kPlayerInterface, bus);
     ASSERT_TRUE(player_iface.isValid());
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return player_iface.property("PlaybackStatus").toString() == "Playing";
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return player_iface.property("PlaybackStatus").toString() == "Playing"; }));
 
     // Verify metadata over D-Bus
     const QVariantMap metadata = player_iface.property("Metadata").toMap();
@@ -298,9 +292,8 @@ TEST(MprisAdapterTest, AC2_DbusControlMethodsInvokeAppService) {
     QDBusInterface player_iface(kMprisService, kMprisObjectPath, kPlayerInterface, bus);
     ASSERT_TRUE(player_iface.isValid());
 
-    ASSERT_TRUE(wait_for_condition([&]() {
-        return player_iface.property("PlaybackStatus").toString() == "Playing";
-    }));
+    ASSERT_TRUE(wait_for_condition(
+        [&]() { return player_iface.property("PlaybackStatus").toString() == "Playing"; }));
 
     // Pause via D-Bus
     QDBusMessage reply = player_iface.call("Pause");
@@ -321,15 +314,13 @@ TEST(MprisAdapterTest, AC2_DbusControlMethodsInvokeAppService) {
     // PlayPause toggle via D-Bus
     reply = player_iface.call("PlayPause");
     EXPECT_EQ(reply.type(), QDBusMessage::ReplyMessage);
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return player_iface.property("PlaybackStatus").toString() == "Paused";
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return player_iface.property("PlaybackStatus").toString() == "Paused"; }));
 
     reply = player_iface.call("PlayPause");
     EXPECT_EQ(reply.type(), QDBusMessage::ReplyMessage);
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return player_iface.property("PlaybackStatus").toString() == "Playing";
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return player_iface.property("PlaybackStatus").toString() == "Playing"; }));
 
     // Next track via D-Bus
     reply = player_iface.call("Next");
@@ -373,13 +364,10 @@ TEST(MprisAdapterTest, AC2_SeekAndSetPositionEmitSeekedAndAffectPosition) {
     MprisAdapter adapter(app_service, bus);
 
     SeekedSpy seek_spy;
-    const bool connected = bus.connect(
-        QString::fromLatin1(kMprisService),
-        QString::fromLatin1(kMprisObjectPath),
-        QString::fromLatin1(kPlayerInterface),
-        QStringLiteral("Seeked"),
-        &seek_spy,
-        SLOT(onSeeked(qlonglong)));
+    const bool connected =
+        bus.connect(QString::fromLatin1(kMprisService), QString::fromLatin1(kMprisObjectPath),
+                    QString::fromLatin1(kPlayerInterface), QStringLiteral("Seeked"), &seek_spy,
+                    SLOT(onSeeked(qlonglong)));
     ASSERT_TRUE(connected);
 
     const auto tracks = make_test_tracks(2);
@@ -388,37 +376,32 @@ TEST(MprisAdapterTest, AC2_SeekAndSetPositionEmitSeekedAndAffectPosition) {
     QDBusInterface player_iface(kMprisService, kMprisObjectPath, kPlayerInterface, bus);
     ASSERT_TRUE(player_iface.isValid());
 
-    ASSERT_TRUE(wait_for_condition([&]() {
-        return player_iface.property("PlaybackStatus").toString() == "Playing";
-    }));
+    ASSERT_TRUE(wait_for_condition(
+        [&]() { return player_iface.property("PlaybackStatus").toString() == "Playing"; }));
 
     // Relative seek forward by 15 seconds (+15,000,000 microseconds)
     constexpr qlonglong kOffsetUs = 15'000'000;
     QDBusMessage reply = player_iface.call("Seek", kOffsetUs);
     EXPECT_EQ(reply.type(), QDBusMessage::ReplyMessage);
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return app_service->snapshot().playback.position_ms >= 14000;
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return app_service->snapshot().playback.position_ms >= 14000; }));
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return !seek_spy.positions.isEmpty();
-    }));
+    EXPECT_TRUE(wait_for_condition([&]() { return !seek_spy.positions.isEmpty(); }));
 
     // Absolute SetPosition: 40 seconds (40,000,000 microseconds)
     constexpr qlonglong kTargetPositionUs = 40'000'000;
     const QVariant track_id_var = player_iface.property("Metadata").toMap().value("mpris:trackid");
-    const QString track_id_str = track_id_var.isValid() ? track_id_var.toString() : QStringLiteral("/org/mpris/MediaPlayer2/track/track_1");
+    const QString track_id_str = track_id_var.isValid()
+                                     ? track_id_var.toString()
+                                     : QStringLiteral("/org/mpris/MediaPlayer2/track/track_1");
 
-    reply = player_iface.call(
-        "SetPosition",
-        QVariant::fromValue(QDBusObjectPath(track_id_str)),
-        kTargetPositionUs);
+    reply = player_iface.call("SetPosition", QVariant::fromValue(QDBusObjectPath(track_id_str)),
+                              kTargetPositionUs);
     EXPECT_EQ(reply.type(), QDBusMessage::ReplyMessage);
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return app_service->snapshot().playback.position_ms == 40000;
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return app_service->snapshot().playback.position_ms == 40000; }));
 
     fs::remove_all(test_dir, ec);
 }
@@ -443,9 +426,8 @@ TEST(MprisAdapterTest, AC2_SetVolumeUpdatesAppServiceAndDbus) {
     // Set Volume to 0.65 via D-Bus property set
     player_iface.setProperty("Volume", 0.65);
 
-    EXPECT_TRUE(wait_for_condition([&]() {
-        return std::abs(app_service->snapshot().playback.volume - 0.65f) < 0.02f;
-    }));
+    EXPECT_TRUE(wait_for_condition(
+        [&]() { return std::abs(app_service->snapshot().playback.volume - 0.65f) < 0.02f; }));
     EXPECT_NEAR(player_iface.property("Volume").toDouble(), 0.65, 0.05);
 
     fs::remove_all(test_dir, ec);
