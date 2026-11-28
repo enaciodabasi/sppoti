@@ -1,4 +1,7 @@
 #include <arpa/inet.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -6,9 +9,14 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMetaObject>
+#include <QPixmapCache>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QThreadPool>
+#include <QTimer>
 #include <QUrl>
 #include <chrono>
 #include <cstdlib>
@@ -84,9 +92,20 @@ bool tcp_port_open(const std::string& host, uint16_t port) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef __GLIBC__
+    mallopt(M_ARENA_MAX, 2);
+#endif
+    const char* env_gpu = std::getenv("SPPOTI_GPU");
+    const char* env_qt_backend = std::getenv("QT_QUICK_BACKEND");
+    if ((!env_gpu || std::string_view(env_gpu) != "1") && (!env_qt_backend || !*env_qt_backend)) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Sppoti"));
     app.setOrganizationName(QStringLiteral("sppoti"));
+    QThreadPool::globalInstance()->setMaxThreadCount(2);
+    QPixmapCache::setCacheLimit(4096);
 
     const char* env_home = std::getenv("HOME");
     const fs::path home = (env_home && *env_home) ? fs::path(env_home) : "/tmp";
@@ -216,6 +235,10 @@ int main(int argc, char* argv[]) {
     if (engine.rootObjects().isEmpty()) {
         return -1;
     }
+
+#ifdef __GLIBC__
+    QTimer::singleShot(3000, &app, []() { malloc_trim(0); });
+#endif
 
     return app.exec();
 }
