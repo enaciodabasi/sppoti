@@ -13,16 +13,17 @@ LibraryBridge::LibraryBridge(std::shared_ptr<sppoti::core::AppService> app_servi
       queue_model_(new QueueListModel(this)),
       search_results_model_(new TrackListModel(this)) {
     if (app_service_) {
-        applySnapshot(app_service_->snapshot());
+        applySnapshot(*app_service_->snapshot_shared());
         QPointer<LibraryBridge> self(this);
-        sub_id_ = app_service_->subscribe([self](const sppoti::core::StateSnapshot& snap) {
-            QMetaObject::invokeMethod(
-                QCoreApplication::instance(),
-                [self, snap]() {
-                    if (self) self->applySnapshot(snap);
-                },
-                Qt::QueuedConnection);
-        });
+        sub_id_ = app_service_->subscribe_shared(
+            [self](std::shared_ptr<const sppoti::core::StateSnapshot> snap) {
+                QMetaObject::invokeMethod(
+                    QCoreApplication::instance(),
+                    [self, snap = std::move(snap)]() {
+                        if (self && snap) self->applySnapshot(*snap);
+                    },
+                    Qt::QueuedConnection);
+            });
     }
 }
 
@@ -53,58 +54,70 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     queue_model_->setQueue(snap.queue);
     search_results_model_->setTracks(snap.search_results.tracks, cur_uri);
 
-    QVariantList list;
-    list.reserve(static_cast<int>(snap.playlists.size()));
-    for (const auto& p : snap.playlists) {
-        list.append(QVariantMap{{"id", QString::fromStdString(p.id)},
-                                {"name", QString::fromStdString(p.name)},
-                                {"owner", QString::fromStdString(p.owner)},
-                                {"artUrl", QString::fromStdString(p.art_url)},
-                                {"trackCount", static_cast<qulonglong>(p.track_count)}});
-    }
-    if (playlists_ != list) {
+    if (last_playlists_ != snap.playlists) {
+        last_playlists_ = snap.playlists;
+        QVariantList list;
+        list.reserve(static_cast<int>(snap.playlists.size()));
+        for (const auto& p : snap.playlists) {
+            list.append(QVariantMap{{"id", QString::fromStdString(p.id)},
+                                    {"name", QString::fromStdString(p.name)},
+                                    {"owner", QString::fromStdString(p.owner)},
+                                    {"artUrl", QString::fromStdString(p.art_url)},
+                                    {"trackCount", static_cast<qulonglong>(p.track_count)}});
+        }
         playlists_ = std::move(list);
         emit playlistsChanged();
     }
 
-    QVariantList albums_list;
-    albums_list.reserve(static_cast<int>(snap.search_results.albums.size()));
-    for (const auto& a : snap.search_results.albums) {
-        albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
-                                       {"uri", QString::fromStdString(a.uri)},
-                                       {"name", QString::fromStdString(a.name)},
-                                       {"artist", QString::fromStdString(a.artist)},
-                                       {"artUrl", QString::fromStdString(a.art_url)},
-                                       {"releaseDate", QString::fromStdString(a.release_date)},
-                                       {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
-    }
+    if (last_search_albums_ != snap.search_results.albums ||
+        last_search_artists_ != snap.search_results.artists) {
+        last_search_albums_ = snap.search_results.albums;
+        last_search_artists_ = snap.search_results.artists;
 
-    QVariantList artists_list;
-    artists_list.reserve(static_cast<int>(snap.search_results.artists.size()));
-    for (const auto& ar : snap.search_results.artists) {
-        artists_list.append(QVariantMap{{"id", QString::fromStdString(ar.id)},
-                                        {"uri", QString::fromStdString(ar.uri)},
-                                        {"name", QString::fromStdString(ar.name)},
-                                        {"imageUrl", QString::fromStdString(ar.image_url)}});
-    }
+        QVariantList albums_list;
+        albums_list.reserve(static_cast<int>(snap.search_results.albums.size()));
+        for (const auto& a : snap.search_results.albums) {
+            albums_list.append(
+                QVariantMap{{"id", QString::fromStdString(a.id)},
+                            {"uri", QString::fromStdString(a.uri)},
+                            {"name", QString::fromStdString(a.name)},
+                            {"artist", QString::fromStdString(a.artist)},
+                            {"artUrl", QString::fromStdString(a.art_url)},
+                            {"releaseDate", QString::fromStdString(a.release_date)},
+                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+        }
 
-    if (search_albums_ != albums_list || search_artists_ != artists_list) {
+        QVariantList artists_list;
+        artists_list.reserve(static_cast<int>(snap.search_results.artists.size()));
+        for (const auto& ar : snap.search_results.artists) {
+            artists_list.append(QVariantMap{{"id", QString::fromStdString(ar.id)},
+                                            {"uri", QString::fromStdString(ar.uri)},
+                                            {"name", QString::fromStdString(ar.name)},
+                                            {"imageUrl", QString::fromStdString(ar.image_url)}});
+        }
+
         search_albums_ = std::move(albums_list);
         search_artists_ = std::move(artists_list);
         emit searchResultsChanged();
     }
 
-    QVariantList active_albums_list;
-    active_albums_list.reserve(static_cast<int>(snap.active_albums.size()));
-    for (const auto& a : snap.active_albums) {
-        active_albums_list.append(
-            QVariantMap{{"id", QString::fromStdString(a.id)},
-                        {"uri", QString::fromStdString(a.uri)},
-                        {"name", QString::fromStdString(a.name)},
-                        {"artist", QString::fromStdString(a.artist)},
-                        {"artUrl", QString::fromStdString(a.art_url)},
-                        {"releaseDate", QString::fromStdString(a.release_date)},
-                        {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+    bool active_view_changed = false;
+    if (last_active_albums_ != snap.active_albums) {
+        last_active_albums_ = snap.active_albums;
+        QVariantList active_albums_list;
+        active_albums_list.reserve(static_cast<int>(snap.active_albums.size()));
+        for (const auto& a : snap.active_albums) {
+            active_albums_list.append(
+                QVariantMap{{"id", QString::fromStdString(a.id)},
+                            {"uri", QString::fromStdString(a.uri)},
+                            {"name", QString::fromStdString(a.name)},
+                            {"artist", QString::fromStdString(a.artist)},
+                            {"artUrl", QString::fromStdString(a.art_url)},
+                            {"releaseDate", QString::fromStdString(a.release_date)},
+                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+        }
+        active_albums_ = std::move(active_albums_list);
+        active_view_changed = true;
     }
 
     const QString title = QString::fromStdString(snap.active_title);
@@ -112,12 +125,15 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     const QString art = QString::fromStdString(snap.active_art_url);
     const QString kind = QString::fromStdString(snap.active_kind);
     if (active_title_ != title || active_subtitle_ != subtitle || active_art_url_ != art ||
-        active_kind_ != kind || active_albums_ != active_albums_list) {
+        active_kind_ != kind || loading_view_ != snap.loading_view) {
         active_title_ = title;
         active_subtitle_ = subtitle;
         active_art_url_ = art;
         active_kind_ = kind;
-        active_albums_ = std::move(active_albums_list);
+        loading_view_ = snap.loading_view;
+        active_view_changed = true;
+    }
+    if (active_view_changed) {
         emit activeViewChanged();
     }
 }

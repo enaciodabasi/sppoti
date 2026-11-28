@@ -228,11 +228,11 @@ TEST(SoloistBackendTest, SendsExpectedTransportCommandsAndHandlesEvents) {
     EXPECT_EQ(msgs[3]["command"], "play");
     EXPECT_EQ(msgs[4]["command"], "seek");
     EXPECT_EQ(msgs[4]["position_ms"], 30000);
-    EXPECT_EQ(msgs[5]["command"], "volume");
+    EXPECT_EQ(msgs[5]["command"], "set_volume");
     EXPECT_EQ(msgs[5]["volume"], 75);
-    EXPECT_EQ(msgs[6]["command"], "volume");
+    EXPECT_EQ(msgs[6]["command"], "set_volume");
     EXPECT_EQ(msgs[6]["volume"], 0);
-    EXPECT_EQ(msgs[7]["command"], "volume");
+    EXPECT_EQ(msgs[7]["command"], "set_volume");
     EXPECT_EQ(msgs[7]["volume"], 75);
 
     server.push_text(R"({"type":"playback_state","status":"playing"})");

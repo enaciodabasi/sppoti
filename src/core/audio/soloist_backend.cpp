@@ -451,14 +451,14 @@ void SoloistPlaybackBackend::set_volume(float linear_0_to_1) {
     const int pct = muted_.load(std::memory_order_acquire)
                         ? 0
                         : static_cast<int>(std::lround(clamped * 100.0f));
-    nlohmann::json cmd{{"type", "command"}, {"command", "volume"}, {"volume", pct}};
+    nlohmann::json cmd{{"type", "command"}, {"command", "set_volume"}, {"volume", pct}};
     send_text_frame(cmd.dump());
 }
 
 void SoloistPlaybackBackend::set_muted(bool muted) {
     muted_.store(muted, std::memory_order_release);
     const int pct = muted ? 0 : static_cast<int>(std::lround(volume_.load() * 100.0f));
-    nlohmann::json cmd{{"type", "command"}, {"command", "volume"}, {"volume", pct}};
+    nlohmann::json cmd{{"type", "command"}, {"command", "set_volume"}, {"volume", pct}};
     send_text_frame(cmd.dump());
 }
 

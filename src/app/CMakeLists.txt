@@ -77,6 +77,8 @@ target_link_libraries(sppoti PRIVATE
     sppoti_models
     Qt6::QuickControls2
     Qt6::DBus
-    sp_bridge
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_link_libraries(sppoti PRIVATE sp_bridge)
+endif()
 target_compile_options(sppoti PRIVATE -Wall -Wextra)

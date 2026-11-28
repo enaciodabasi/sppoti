@@ -1,4 +1,7 @@
 #include <arpa/inet.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -6,9 +9,14 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMetaObject>
+#include <QPixmapCache>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QThreadPool>
+#include <QTimer>
 #include <QUrl>
 #include <chrono>
 #include <cstdlib>
@@ -27,7 +35,9 @@
 #include "core/api/http_client.hpp"
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
+#ifdef SPPOTI_ENABLE_LIBRESPOT
 #include "core/audio/librespot_source.hpp"
+#endif
 #include "core/audio/soloist_backend.hpp"
 #include "core/auth/secret_store.hpp"
 
@@ -82,9 +92,20 @@ bool tcp_port_open(const std::string& host, uint16_t port) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef __GLIBC__
+    mallopt(M_ARENA_MAX, 2);
+#endif
+    const char* env_gpu = std::getenv("SPPOTI_GPU");
+    const char* env_qt_backend = std::getenv("QT_QUICK_BACKEND");
+    if ((!env_gpu || std::string_view(env_gpu) != "1") && (!env_qt_backend || !*env_qt_backend)) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Sppoti"));
     app.setOrganizationName(QStringLiteral("sppoti"));
+    QThreadPool::globalInstance()->setMaxThreadCount(2);
+    QPixmapCache::setCacheLimit(4096);
 
     const char* env_home = std::getenv("HOME");
     const fs::path home = (env_home && *env_home) ? fs::path(env_home) : "/tmp";
@@ -119,10 +140,15 @@ int main(int argc, char* argv[]) {
     const char* env_backend = std::getenv("SPPOTI_BACKEND");
     const char* env_soloist_ws = std::getenv("SPPOTI_SOLOIST_WS");
     const std::string soloist_api_key = resolve_soloist_api_key();
+#ifdef SPPOTI_ENABLE_LIBRESPOT
     const bool force_librespot = (env_backend && std::string_view(env_backend) == "librespot");
     const bool use_soloist =
         !force_librespot && ((env_backend && std::string_view(env_backend) == "soloist") ||
                              (env_soloist_ws && *env_soloist_ws) || !soloist_api_key.empty());
+#else
+    (void)env_backend;
+    const bool use_soloist = true;
+#endif
 
     std::unique_ptr<QProcess> soloist_proc;
     if (use_soloist) {
@@ -177,9 +203,11 @@ int main(int argc, char* argv[]) {
         deps.playback_backend =
             std::make_unique<sppoti::core::SoloistPlaybackBackend>(std::move(soloist_cfg));
     } else {
+#ifdef SPPOTI_ENABLE_LIBRESPOT
         deps.audio_output = sppoti::core::make_pipewire_output();
         deps.pcm_source = std::make_unique<sppoti::core::LibrespotPcmSource>(
             (app_cache / "librespot").string().c_str());
+#endif
     }
 
     auto app_service = std::make_shared<sppoti::core::AppService>(std::move(deps));
@@ -207,6 +235,22 @@ int main(int argc, char* argv[]) {
     if (engine.rootObjects().isEmpty()) {
         return -1;
     }
+
+    QTimer gc_timer;
+    gc_timer.setInterval(30000);
+    QObject::connect(&gc_timer, &QTimer::timeout, &app, [&engine]() {
+        engine.collectGarbage();
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    });
+    gc_timer.start();
+#ifdef __GLIBC__
+    QTimer::singleShot(3000, &app, [&engine]() {
+        engine.collectGarbage();
+        malloc_trim(0);
+    });
+#endif
 
     return app.exec();
 }

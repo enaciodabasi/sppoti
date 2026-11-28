@@ -30,6 +30,7 @@ class LibraryBridge : public QObject {
     Q_PROPERTY(QString activeArtUrl READ activeArtUrl NOTIFY activeViewChanged)
     Q_PROPERTY(QString activeKind READ activeKind NOTIFY activeViewChanged)
     Q_PROPERTY(QVariantList activeAlbums READ activeAlbums NOTIFY activeViewChanged)
+    Q_PROPERTY(bool loadingView READ loadingView NOTIFY activeViewChanged)
 
 public:
     explicit LibraryBridge(std::shared_ptr<sppoti::core::AppService> app_service,
@@ -50,6 +51,7 @@ public:
     QString activeArtUrl() const { return active_art_url_; }
     QString activeKind() const { return active_kind_; }
     QVariantList activeAlbums() const { return active_albums_; }
+    bool loadingView() const noexcept { return loading_view_; }
 
     Q_INVOKABLE void login() {
         if (app_service_) app_service_->startLogin();
@@ -68,6 +70,12 @@ public:
     }
     Q_INVOKABLE void openAlbum(const QVariantMap& album);
     Q_INVOKABLE void openArtist(const QVariantMap& artist);
+    Q_INVOKABLE void playActiveView() {
+        if (app_service_) app_service_->playActiveView();
+    }
+    Q_INVOKABLE void enqueueTrackByUri(const QString& uri) {
+        if (app_service_) app_service_->enqueueTrackByUri(uri.toStdString());
+    }
     Q_INVOKABLE void search(const QString& q) {
         if (app_service_) app_service_->search(q.toStdString());
     }
@@ -85,13 +93,17 @@ private:
 
     std::shared_ptr<sppoti::core::AppService> app_service_;
     uint64_t sub_id_{0};
-    bool authenticated_{false}, syncing_{false};
+    bool authenticated_{false}, syncing_{false}, loading_view_{false};
     QString user_display_name_{};
     QVariantList playlists_{};
     QVariantList search_albums_{};
     QVariantList search_artists_{};
     QString active_title_{}, active_subtitle_{}, active_art_url_{}, active_kind_{};
     QVariantList active_albums_{};
+    std::vector<sppoti::core::Playlist> last_playlists_{};
+    std::vector<sppoti::core::Album> last_search_albums_{};
+    std::vector<sppoti::core::Artist> last_search_artists_{};
+    std::vector<sppoti::core::Album> last_active_albums_{};
     TrackListModel* active_tracks_model_{nullptr};
     QueueListModel* queue_model_{nullptr};
     TrackListModel* search_results_model_{nullptr};

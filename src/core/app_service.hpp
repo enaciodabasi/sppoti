@@ -46,6 +46,7 @@ struct AppServiceDeps {
 class AppService {
 public:
     using Observer = std::function<void(const StateSnapshot&)>;
+    using SharedObserver = std::function<void(std::shared_ptr<const StateSnapshot>)>;
 
     explicit AppService(AppServiceDeps deps);
     ~AppService();
@@ -56,8 +57,10 @@ public:
     AppService& operator=(AppService&&) = delete;
 
     uint64_t subscribe(Observer cb);
+    uint64_t subscribe_shared(SharedObserver cb);
     void unsubscribe(uint64_t id);
     StateSnapshot snapshot() const;
+    std::shared_ptr<const StateSnapshot> snapshot_shared() const;
 
     void startLogin();
     void logout();
@@ -70,11 +73,13 @@ public:
     std::vector<Track> filterLocalTracks(std::string_view query, size_t limit = 100) const;
 
     void playTrack(std::string track_uri, std::vector<Track> context_tracks, size_t start_index);
+    void playActiveView();
     void togglePlayPause();
     void seekMs(uint32_t pos_ms);
     void nextTrack();
     void previousTrack();
     void enqueueTrack(Track track);
+    void enqueueTrackByUri(std::string_view track_uri);
     void setVolume(float linear_0_to_1);
     void setMuted(bool muted);
     void setShuffle(bool enabled);
@@ -114,6 +119,7 @@ private:
     bool muted_{false};
     uint64_t next_sub_id_{1};
     std::vector<std::pair<uint64_t, Observer>> observers_;
+    std::vector<std::pair<uint64_t, SharedObserver>> shared_observers_;
     std::function<void()> last_retry_action_;
 
     std::mutex queue_mutex_;

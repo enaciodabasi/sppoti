@@ -33,7 +33,7 @@ Rectangle {
             width: queueList.width; height: 44; color: qMouse.containsMouse ? theme.surfaceHover : "transparent"
             Row {
                 anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 10
-                Image { width: 30; height: 30; anchors.verticalCenter: parent.verticalCenter; asynchronous: true; source: model.artUrl ? ("image://art/" + model.artUrl) : "" }
+                Image { width: 30; height: 30; anchors.verticalCenter: parent.verticalCenter; asynchronous: true; sourceSize: Qt.size(64, 64); source: model.artUrl ? ("image://art/" + model.artUrl) : "" }
                 Column {
                     width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; spacing: 2
                     Text { width: parent.width; elide: Text.ElideRight; text: model.title || ""; color: model.isPlaying ? theme.accent : theme.textPrimary; font.pixelSize: 12; font.weight: Font.DemiBold }

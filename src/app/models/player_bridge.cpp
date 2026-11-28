@@ -9,7 +9,7 @@ namespace sppoti::app {
 
 PlayerBridge::PlayerBridge(std::shared_ptr<sppoti::core::AppService> app_service, QObject* parent)
     : QObject(parent), app_service_(std::move(app_service)) {
-    position_timer_.setInterval(250);
+    position_timer_.setInterval(1000);
     connect(&position_timer_, &QTimer::timeout, this, [this]() {
         if (!playing_) return;
         int next_pos = base_position_ms_ + static_cast<int>(elapsed_timer_.elapsed());
@@ -21,16 +21,17 @@ PlayerBridge::PlayerBridge(std::shared_ptr<sppoti::core::AppService> app_service
     });
 
     if (app_service_) {
-        applySnapshot(app_service_->snapshot());
+        applySnapshot(*app_service_->snapshot_shared());
         QPointer<PlayerBridge> self(this);
-        sub_id_ = app_service_->subscribe([self](const sppoti::core::StateSnapshot& snap) {
-            QMetaObject::invokeMethod(
-                QCoreApplication::instance(),
-                [self, snap]() {
-                    if (self) self->applySnapshot(snap);
-                },
-                Qt::QueuedConnection);
-        });
+        sub_id_ = app_service_->subscribe_shared(
+            [self](std::shared_ptr<const sppoti::core::StateSnapshot> snap) {
+                QMetaObject::invokeMethod(
+                    QCoreApplication::instance(),
+                    [self, snap = std::move(snap)]() {
+                        if (self && snap) self->applySnapshot(*snap);
+                    },
+                    Qt::QueuedConnection);
+            });
     }
 }
 

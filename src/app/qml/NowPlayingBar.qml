@@ -34,6 +34,7 @@ Rectangle {
                     width: 50; height: 50; radius: 6; color: theme.surfaceElevated; clip: true
                     Image {
                         anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                        sourceSize: Qt.size(100, 100)
                         source: (typeof player !== "undefined" && player && player.currentTrack && player.currentTrack.artUrl) ? ("image://art/" + player.currentTrack.artUrl) : ""
                     }
                 }
