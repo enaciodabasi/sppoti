@@ -200,6 +200,10 @@ Res<void> LibraryDb::replace_playlist_tracks(std::string_view pid, std::span<con
         return {};
     });
 }
+Res<void> LibraryDb::clear_playlists() {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] { return exec_sql(db_, "DELETE FROM playlists;"); });
+}
 Res<std::vector<Playlist>> LibraryDb::load_playlists() const {
     std::lock_guard l(mutex_);
     auto s = prep_bind(

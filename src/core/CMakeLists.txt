@@ -20,6 +20,7 @@ add_library(sppoti_core STATIC
     auth/oauth_client.cpp
     api/curl_http_client.cpp
     api/spotify_api.cpp
+    app_service.cpp
 )
 
 target_include_directories(sppoti_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
