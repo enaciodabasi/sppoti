@@ -95,7 +95,7 @@ Item {
                                 width: 92; height: 92; radius: 46; color: theme.surfaceElevated; clip: true
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 Image {
-                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                                     sourceSize: Qt.size(184, 184)
                                     source: modelData.imageUrl ? ("image://art/" + modelData.imageUrl) : ""
                                 }
@@ -135,7 +135,7 @@ Item {
                             Rectangle {
                                 width: 116; height: 116; radius: 6; color: theme.surfaceElevated; clip: true
                                 Image {
-                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                                     sourceSize: Qt.size(232, 232)
                                     source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
                                 }
@@ -175,21 +175,32 @@ Item {
                             Rectangle {
                                 width: 34; height: 34; radius: 4; color: theme.surfaceElevated; clip: true; anchors.verticalCenter: parent.verticalCenter
                                 Image {
-                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                                     sourceSize: Qt.size(68, 68)
                                     source: model.artUrl ? ("image://art/" + model.artUrl) : ""
                                 }
                             }
                             Column {
-                                width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                                width: parent.width - 144; anchors.verticalCenter: parent.verticalCenter; spacing: 2
                                 Text { width: parent.width; elide: Text.ElideRight; text: model.title || ""; color: model.isPlaying ? theme.accent : theme.textPrimary; font.pixelSize: 13; font.weight: Font.DemiBold }
                                 Text { width: parent.width; elide: Text.ElideRight; text: (model.artist || "") + " • " + (model.album || ""); color: theme.textSecondary; font.pixelSize: 11 }
+                            }
+                            Rectangle {
+                                width: 24; height: 24; radius: 12; anchors.verticalCenter: parent.verticalCenter
+                                color: sAddQMa.containsMouse ? theme.surfaceElevated : "transparent"
+                                opacity: (mouseArea.containsMouse || sAddQMa.containsMouse) ? 1.0 : 0.0
+                                Text { anchors.centerIn: parent; text: "+"; color: sAddQMa.containsMouse ? theme.accent : theme.textSecondary; font.pixelSize: 15; font.weight: Font.Bold }
+                                MouseArea {
+                                    id: sAddQMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof library !== "undefined" && library) library.enqueueTrackByUri(model.uri)
+                                }
                             }
                             Text { width: 50; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight; text: root.formatTime(model.durationMs); color: theme.textSecondary; font.pixelSize: 12 }
                         }
                         MouseArea {
                             id: mouseArea
-                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; anchors.rightMargin: 86
+                            hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onDoubleClicked: if (typeof player !== "undefined" && player) player.playTrack(model.uri)
                         }
                     }

@@ -41,7 +41,7 @@ Item {
                 }
             }
             Column {
-                anchors.verticalCenter: parent.verticalCenter; spacing: 4; width: parent.width - 100
+                anchors.verticalCenter: parent.verticalCenter; spacing: 4; width: parent.width - 210
                 Text {
                     text: (typeof library !== "undefined" && library && library.activeKind) ? library.activeKind.toUpperCase() : ""
                     color: theme.textSecondary; font.pixelSize: 10; font.weight: Font.Bold
@@ -57,6 +57,45 @@ Item {
                     text: (typeof library !== "undefined" && library) ? library.activeSubtitle : ""
                     color: theme.textSecondary; font.pixelSize: 12
                     visible: text !== ""
+                }
+            }
+            Rectangle {
+                id: headerPlayBtn
+                width: 84; height: 34; radius: 17; color: theme.accent
+                anchors.verticalCenter: parent.verticalCenter
+                visible: trackList.count > 0 && !root.showAllAlbums
+                scale: hPlayMa.pressed ? 0.95 : (hPlayMa.containsMouse ? 1.05 : 1.0)
+                Behavior on scale { NumberAnimation { duration: 100 } }
+                Row {
+                    anchors.centerIn: parent; spacing: 6
+                    Canvas {
+                        width: 12; height: 12; anchors.verticalCenter: parent.verticalCenter
+                        onPaint: {
+                            var ctx = getContext("2d"); ctx.clearRect(0, 0, width, height);
+                            ctx.fillStyle = "#000000";
+                            ctx.beginPath(); ctx.moveTo(2, 1); ctx.lineTo(11, 6); ctx.lineTo(2, 11); ctx.closePath(); ctx.fill();
+                        }
+                    }
+                    Text { text: "Play"; color: "#000000"; font.pixelSize: 13; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
+                }
+                MouseArea {
+                    id: hPlayMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: if (typeof library !== "undefined" && library) library.playActiveView()
+                }
+            }
+        }
+        // Subtle animated loading bar while fetching playlist/album/artist
+        Rectangle {
+            anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+            height: 2; color: theme.surfaceElevated; clip: true
+            visible: typeof library !== "undefined" && library && library.loadingView
+            Rectangle {
+                id: loadingBar
+                width: parent.width * 0.35; height: parent.height; radius: 1; color: theme.accent
+                SequentialAnimation on x {
+                    running: typeof library !== "undefined" && library && library.loadingView
+                    loops: Animation.Infinite
+                    NumberAnimation { from: -detailBanner.width * 0.35; to: detailBanner.width; duration: 1100; easing.type: Easing.InOutQuad }
                 }
             }
         }
@@ -105,7 +144,7 @@ Item {
                     Rectangle {
                         width: 114; height: 114; radius: 6; color: theme.surfaceElevated; clip: true
                         Image {
-                            anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                            anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                             sourceSize: Qt.size(228, 228)
                             source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
                         }
@@ -174,7 +213,7 @@ Item {
                         Rectangle {
                             width: 120; height: 120; radius: 6; color: theme.surfaceElevated; clip: true
                             Image {
-                                anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                                 sourceSize: Qt.size(240, 240)
                                 source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
                             }
@@ -230,7 +269,7 @@ Item {
                 Rectangle {
                     width: 38; height: 38; radius: 4; color: theme.surfaceElevated; clip: true; anchors.verticalCenter: parent.verticalCenter
                     Image {
-                        anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                        anchors.fill: parent; asynchronous: true; cache: false; fillMode: Image.PreserveAspectCrop
                         sourceSize: Qt.size(76, 76)
                         source: model.artUrl ? ("image://art/" + model.artUrl) : ""
                     }
@@ -240,12 +279,23 @@ Item {
                     Text { width: parent.width; elide: Text.ElideRight; text: model.title || ""; color: model.isPlaying ? theme.accent : theme.textPrimary; font.pixelSize: 13; font.weight: Font.DemiBold }
                     Text { width: parent.width; elide: Text.ElideRight; text: model.artist || ""; color: theme.textSecondary; font.pixelSize: 11 }
                 }
-                Text { width: parent.width * 0.32; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: model.album || ""; color: theme.textSecondary; font.pixelSize: 12 }
+                Text { width: parent.width * 0.32 - 34; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: model.album || ""; color: theme.textSecondary; font.pixelSize: 12 }
+                Rectangle {
+                    width: 24; height: 24; radius: 12; anchors.verticalCenter: parent.verticalCenter
+                    color: addQMa.containsMouse ? theme.surfaceElevated : "transparent"
+                    opacity: (rowMouse.containsMouse || addQMa.containsMouse) ? 1.0 : 0.0
+                    Text { anchors.centerIn: parent; text: "+"; color: addQMa.containsMouse ? theme.accent : theme.textSecondary; font.pixelSize: 15; font.weight: Font.Bold }
+                    MouseArea {
+                        id: addQMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: if (typeof library !== "undefined" && library) library.enqueueTrackByUri(model.uri)
+                    }
+                }
                 Text { width: 50; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight; text: root.formatTime(model.durationMs); color: theme.textSecondary; font.pixelSize: 12 }
             }
             MouseArea {
                 id: rowMouse
-                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; anchors.rightMargin: 86
+                hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onDoubleClicked: if (typeof player !== "undefined" && player) player.playTrack(model.uri)
             }
         }

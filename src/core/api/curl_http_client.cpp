@@ -10,6 +10,19 @@ namespace {
 
 std::once_flag g_curl_init_flag;
 
+struct ThreadCurlHandle {
+    CURL* handle{nullptr};
+    ThreadCurlHandle() {
+        std::call_once(g_curl_init_flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
+        handle = curl_easy_init();
+    }
+    ~ThreadCurlHandle() {
+        if (handle) curl_easy_cleanup(handle);
+    }
+    ThreadCurlHandle(const ThreadCurlHandle&) = delete;
+    ThreadCurlHandle& operator=(const ThreadCurlHandle&) = delete;
+};
+
 size_t write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* out = static_cast<std::string*>(userdata);
     const size_t total = size * nmemb;
@@ -49,10 +62,12 @@ CurlHttpClient::CurlHttpClient(long timeout_seconds) : timeout_seconds_(timeout_
 }
 
 std::expected<HttpResponse, AppError> CurlHttpClient::send(const HttpRequest& request) {
-    CURL* curl = curl_easy_init();
+    thread_local ThreadCurlHandle tl_curl;
+    CURL* curl = tl_curl.handle;
     if (!curl) {
         return std::unexpected(AppError{1020, "Failed to initialize CURL handle", false});
     }
+    curl_easy_reset(curl);
 
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds_);
@@ -100,7 +115,6 @@ std::expected<HttpResponse, AppError> CurlHttpClient::send(const HttpRequest& re
 
     if (res != CURLE_OK) {
         std::string err = curl_easy_strerror(res);
-        curl_easy_cleanup(curl);
         std::cerr << "[http_client] Request failed: " << err << '\n';
         return std::unexpected(
             AppError{static_cast<int32_t>(res), "HTTP request failed: " + err, true});
@@ -108,7 +122,6 @@ std::expected<HttpResponse, AppError> CurlHttpClient::send(const HttpRequest& re
 
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-    curl_easy_cleanup(curl);
 
     return HttpResponse{static_cast<int>(http_code), std::move(response_headers),
                         std::move(response_body)};

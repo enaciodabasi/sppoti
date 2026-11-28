@@ -236,8 +236,20 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
+    QTimer gc_timer;
+    gc_timer.setInterval(30000);
+    QObject::connect(&gc_timer, &QTimer::timeout, &app, [&engine]() {
+        engine.collectGarbage();
 #ifdef __GLIBC__
-    QTimer::singleShot(3000, &app, []() { malloc_trim(0); });
+        malloc_trim(0);
+#endif
+    });
+    gc_timer.start();
+#ifdef __GLIBC__
+    QTimer::singleShot(3000, &app, [&engine]() {
+        engine.collectGarbage();
+        malloc_trim(0);
+    });
 #endif
 
     return app.exec();

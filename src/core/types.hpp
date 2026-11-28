@@ -75,6 +75,7 @@ struct SearchResults {
 struct StateSnapshot {
     bool authenticated{false};
     bool syncing{false};
+    bool loading_view{false};
     std::string user_display_name{};
     std::vector<Playlist> playlists{};
     std::vector<Track> active_tracks{};

@@ -116,10 +116,25 @@ AppService::AppService(AppServiceDeps deps)
     }
 
     if (snapshot_.authenticated) {
-        enqueue_task([this]() {
-            auto res = do_sync_library();
-            if (!res) set_error(res.error(), [this]() { refreshLibrary(); });
-        });
+        bool recently_synced = false;
+        if (db_ && !snapshot_.playlists.empty()) {
+            if (auto ts = db_->get_meta("last_library_sync"); ts && *ts && !(*ts)->empty()) {
+                try {
+                    const int64_t last = std::stoll(**ts);
+                    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                                            std::chrono::system_clock::now().time_since_epoch())
+                                            .count();
+                    recently_synced = (now >= last && (now - last) < 600);
+                } catch (...) {
+                }
+            }
+        }
+        if (!recently_synced) {
+            enqueue_task([this]() {
+                auto res = do_sync_library();
+                if (!res) set_error(res.error(), [this]() { refreshLibrary(); });
+            });
+        }
     }
 }
 
@@ -142,9 +157,17 @@ uint64_t AppService::subscribe(Observer cb) {
     return id;
 }
 
+uint64_t AppService::subscribe_shared(SharedObserver cb) {
+    std::lock_guard lock(mutex_);
+    const uint64_t id = next_sub_id_++;
+    shared_observers_.emplace_back(id, std::move(cb));
+    return id;
+}
+
 void AppService::unsubscribe(uint64_t id) {
     std::lock_guard lock(mutex_);
     std::erase_if(observers_, [id](const auto& e) { return e.first == id; });
+    std::erase_if(shared_observers_, [id](const auto& e) { return e.first == id; });
 }
 
 StateSnapshot AppService::snapshot() const {
@@ -152,18 +175,29 @@ StateSnapshot AppService::snapshot() const {
     return snapshot_;
 }
 
+std::shared_ptr<const StateSnapshot> AppService::snapshot_shared() const {
+    std::lock_guard lock(mutex_);
+    return std::make_shared<const StateSnapshot>(snapshot_);
+}
+
 void AppService::notify_observers() {
-    StateSnapshot snap;
+    std::shared_ptr<const StateSnapshot> snap;
     std::vector<Observer> callbacks;
+    std::vector<SharedObserver> shared_callbacks;
     {
         std::lock_guard lock(mutex_);
-        snap = snapshot_;
+        snap = std::make_shared<const StateSnapshot>(snapshot_);
         callbacks.reserve(observers_.size());
         for (const auto& [_, cb] : observers_) {
             if (cb) callbacks.push_back(cb);
         }
+        shared_callbacks.reserve(shared_observers_.size());
+        for (const auto& [_, cb] : shared_observers_) {
+            if (cb) shared_callbacks.push_back(cb);
+        }
     }
-    for (const auto& cb : callbacks) cb(snap);
+    for (const auto& cb : shared_callbacks) cb(snap);
+    for (const auto& cb : callbacks) cb(*snap);
 }
 
 void AppService::update_playback_locked() {
@@ -256,6 +290,16 @@ void AppService::playTrack(std::string track_uri, std::vector<Track> context_tra
         [&] { playback_controller_.play(std::move(context_tracks), start_index); });
 }
 
+void AppService::playActiveView() {
+    std::vector<Track> tracks;
+    {
+        std::lock_guard lock(mutex_);
+        tracks = snapshot_.active_tracks;
+    }
+    if (tracks.empty()) return;
+    handle_playback_transition([&] { playback_controller_.play(std::move(tracks), 0); });
+}
+
 void AppService::togglePlayPause() {
     PlaybackStatus status = PlaybackStatus::Stopped;
     {
@@ -296,6 +340,35 @@ void AppService::enqueueTrack(Track track) {
         update_playback_locked();
     }
     notify_observers();
+}
+
+void AppService::enqueueTrackByUri(std::string_view track_uri) {
+    if (track_uri.empty()) return;
+    std::optional<Track> found;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& t : snapshot_.active_tracks) {
+            if (t.uri == track_uri) {
+                found = t;
+                break;
+            }
+        }
+        if (!found) {
+            for (const auto& t : snapshot_.search_results.tracks) {
+                if (t.uri == track_uri) {
+                    found = t;
+                    break;
+                }
+            }
+        }
+    }
+    if (found) {
+        enqueueTrack(std::move(*found));
+    } else {
+        enqueueTrack(Track{.id = std::string(track_uri),
+                           .uri = std::string(track_uri),
+                           .title = std::string(track_uri)});
+    }
 }
 
 void AppService::setVolume(float linear_0_to_1) {
@@ -367,6 +440,7 @@ void AppService::openLikedTracks() {
         snapshot_.active_art_url.clear();
         snapshot_.active_kind = "liked";
         snapshot_.active_albums.clear();
+        snapshot_.loading_view = false;
         snapshot_.error.reset();
         if (db_) {
             auto liked = db_->load_liked_tracks();
@@ -417,10 +491,22 @@ void AppService::openPlaylist(std::string playlist_id) {
     }
     if (cache_fresh) return;
 
+    {
+        std::lock_guard lock(mutex_);
+        if (active_playlist_id_ == playlist_id) snapshot_.loading_view = true;
+    }
+    notify_observers();
+
     enqueue_task([this, pid = std::move(playlist_id)]() {
         if (!spotify_api_) return;
         auto res = spotify_api_->get_playlist_tracks(pid);
-        if (!res) return set_error(res.error(), [this, pid]() { openPlaylist(pid); });
+        if (!res) {
+            {
+                std::lock_guard lock(mutex_);
+                if (active_playlist_id_ == pid) snapshot_.loading_view = false;
+            }
+            return set_error(res.error(), [this, pid]() { openPlaylist(pid); });
+        }
 
         if (db_) {
             Playlist pl{.id = pid, .name = pid, .track_count = static_cast<uint32_t>(res->size())};
@@ -445,6 +531,7 @@ void AppService::openPlaylist(std::string playlist_id) {
             std::lock_guard lock(mutex_);
             if (active_playlist_id_ == pid) {
                 snapshot_.active_tracks = std::move(*res);
+                snapshot_.loading_view = false;
                 snapshot_.error.reset();
                 still_active = true;
             }
@@ -466,6 +553,7 @@ void AppService::openAlbum(Album album) {
         snapshot_.active_art_url = album.art_url;
         snapshot_.active_tracks.clear();
         snapshot_.active_albums.clear();
+        snapshot_.loading_view = true;
         snapshot_.error.reset();
     }
     notify_observers();
@@ -473,13 +561,20 @@ void AppService::openAlbum(Album album) {
     enqueue_task([this, key, alb = std::move(album)]() {
         if (!spotify_api_) return;
         auto res = spotify_api_->get_album_tracks(alb.id, alb.name, alb.art_url);
-        if (!res) return set_error(res.error(), [this, alb]() { openAlbum(alb); });
+        if (!res) {
+            {
+                std::lock_guard lock(mutex_);
+                if (active_playlist_id_ == key) snapshot_.loading_view = false;
+            }
+            return set_error(res.error(), [this, alb]() { openAlbum(alb); });
+        }
 
         bool still_active = false;
         {
             std::lock_guard lock(mutex_);
             if (active_playlist_id_ == key) {
                 snapshot_.active_tracks = std::move(*res);
+                snapshot_.loading_view = false;
                 snapshot_.error.reset();
                 still_active = true;
             }
@@ -500,6 +595,7 @@ void AppService::openArtist(Artist artist) {
         snapshot_.active_art_url = artist.image_url;
         snapshot_.active_tracks.clear();
         snapshot_.active_albums.clear();
+        snapshot_.loading_view = true;
         snapshot_.error.reset();
     }
     notify_observers();
@@ -507,8 +603,25 @@ void AppService::openArtist(Artist artist) {
     enqueue_task([this, key, art = std::move(artist)]() {
         if (!spotify_api_) return;
         auto tracks_res = spotify_api_->get_artist_top_tracks(art.id, art.name);
+        if (tracks_res) {
+            bool publish_tracks = false;
+            {
+                std::lock_guard lock(mutex_);
+                if (active_playlist_id_ == key) {
+                    snapshot_.active_tracks = std::move(*tracks_res);
+                    snapshot_.error.reset();
+                    publish_tracks = true;
+                }
+            }
+            if (publish_tracks) notify_observers();
+        }
+
         auto albums_res = spotify_api_->get_artist_albums(art.id, art.name);
         if (!tracks_res && !albums_res) {
+            {
+                std::lock_guard lock(mutex_);
+                if (active_playlist_id_ == key) snapshot_.loading_view = false;
+            }
             return set_error(tracks_res.error(), [this, art]() { openArtist(art); });
         }
 
@@ -516,8 +629,8 @@ void AppService::openArtist(Artist artist) {
         {
             std::lock_guard lock(mutex_);
             if (active_playlist_id_ == key) {
-                if (tracks_res) snapshot_.active_tracks = std::move(*tracks_res);
                 if (albums_res) snapshot_.active_albums = std::move(*albums_res);
+                snapshot_.loading_view = false;
                 snapshot_.error.reset();
                 still_active = true;
             }
@@ -685,6 +798,12 @@ std::expected<void, AppError> AppService::do_sync_library() {
     }
 
     if (first_error) return std::unexpected(*first_error);
+    if (db_) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count();
+        db_->set_meta("last_library_sync", std::to_string(now));
+    }
     return {};
 }
 
