@@ -27,7 +27,9 @@
 #include "core/api/http_client.hpp"
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
+#ifdef SPPOTI_ENABLE_LIBRESPOT
 #include "core/audio/librespot_source.hpp"
+#endif
 #include "core/audio/soloist_backend.hpp"
 #include "core/auth/secret_store.hpp"
 
@@ -119,10 +121,15 @@ int main(int argc, char* argv[]) {
     const char* env_backend = std::getenv("SPPOTI_BACKEND");
     const char* env_soloist_ws = std::getenv("SPPOTI_SOLOIST_WS");
     const std::string soloist_api_key = resolve_soloist_api_key();
+#ifdef SPPOTI_ENABLE_LIBRESPOT
     const bool force_librespot = (env_backend && std::string_view(env_backend) == "librespot");
     const bool use_soloist =
         !force_librespot && ((env_backend && std::string_view(env_backend) == "soloist") ||
                              (env_soloist_ws && *env_soloist_ws) || !soloist_api_key.empty());
+#else
+    (void)env_backend;
+    const bool use_soloist = true;
+#endif
 
     std::unique_ptr<QProcess> soloist_proc;
     if (use_soloist) {
@@ -177,9 +184,11 @@ int main(int argc, char* argv[]) {
         deps.playback_backend =
             std::make_unique<sppoti::core::SoloistPlaybackBackend>(std::move(soloist_cfg));
     } else {
+#ifdef SPPOTI_ENABLE_LIBRESPOT
         deps.audio_output = sppoti::core::make_pipewire_output();
         deps.pcm_source = std::make_unique<sppoti::core::LibrespotPcmSource>(
             (app_cache / "librespot").string().c_str());
+#endif
     }
 
     auto app_service = std::make_shared<sppoti::core::AppService>(std::move(deps));

@@ -1,5 +1,8 @@
 #include "app/models/art_image_provider.hpp"
 
+#include <QBuffer>
+#include <QByteArray>
+#include <QImageReader>
 #include <QThreadPool>
 
 namespace sppoti::app {
@@ -24,12 +27,24 @@ void ArtImageResponse::execute() {
     }
 
     if (result.has_value()) {
-        QImage img;
-        if (img.loadFromData(result->bytes.data(), static_cast<int>(result->bytes.size()))) {
-            if (requested_size_.isValid() && requested_size_.width() > 0 &&
-                requested_size_.height() > 0) {
-                img = img.scaled(requested_size_, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            }
+        QByteArray raw =
+            QByteArray::fromRawData(reinterpret_cast<const char*>(result->bytes.data()),
+                                    static_cast<qsizetype>(result->bytes.size()));
+        QBuffer buf(&raw);
+        buf.open(QIODevice::ReadOnly);
+
+        QImageReader reader(&buf);
+        const QSize target = (requested_size_.isValid() && requested_size_.width() > 0 &&
+                              requested_size_.height() > 0)
+                                 ? requested_size_
+                                 : QSize(256, 256);
+        const QSize orig = reader.size();
+        if (orig.isValid() && (orig.width() > target.width() || orig.height() > target.height())) {
+            reader.setScaledSize(orig.scaled(target, Qt::KeepAspectRatio));
+        }
+
+        QImage img = reader.read();
+        if (!img.isNull()) {
             image_ = std::move(img);
         } else {
             error_string_ = QStringLiteral("Failed to decode image data");

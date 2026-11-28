@@ -11,7 +11,6 @@ pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
 add_library(sppoti_core STATIC
     audio/pipewire_output.cpp
     audio/audio_engine.cpp
-    audio/librespot_source.cpp
     audio/soloist_backend.cpp
     playback/playback_controller.cpp
     cache/library_db.cpp
@@ -27,7 +26,7 @@ add_library(sppoti_core STATIC
 target_include_directories(sppoti_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_compile_features(sppoti_core PUBLIC cxx_std_23)
 target_compile_options(sppoti_core PRIVATE -Wall -Wextra)
-target_link_libraries(sppoti_core PUBLIC sp_bridge PRIVATE
+target_link_libraries(sppoti_core PRIVATE
     PkgConfig::PIPEWIRE
     PkgConfig::SQLITE3
     PkgConfig::PNG
@@ -37,3 +36,8 @@ target_link_libraries(sppoti_core PUBLIC sp_bridge PRIVATE
     PkgConfig::CURL
     PkgConfig::NLOHMANN_JSON
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_sources(sppoti_core PRIVATE audio/librespot_source.cpp)
+    target_compile_definitions(sppoti_core PUBLIC SPPOTI_ENABLE_LIBRESPOT=1)
+    target_link_libraries(sppoti_core PUBLIC sp_bridge)
+endif()

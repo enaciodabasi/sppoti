@@ -36,6 +36,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 Image {
                     anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                    sourceSize: Qt.size(152, 152)
                     source: (typeof library !== "undefined" && library && library.activeArtUrl) ? ("image://art/" + library.activeArtUrl) : ""
                 }
             }
@@ -105,6 +106,7 @@ Item {
                         width: 114; height: 114; radius: 6; color: theme.surfaceElevated; clip: true
                         Image {
                             anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                            sourceSize: Qt.size(228, 228)
                             source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
                         }
                     }
@@ -173,6 +175,7 @@ Item {
                             width: 120; height: 120; radius: 6; color: theme.surfaceElevated; clip: true
                             Image {
                                 anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                sourceSize: Qt.size(240, 240)
                                 source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
                             }
                         }
@@ -228,6 +231,7 @@ Item {
                     width: 38; height: 38; radius: 4; color: theme.surfaceElevated; clip: true; anchors.verticalCenter: parent.verticalCenter
                     Image {
                         anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                        sourceSize: Qt.size(76, 76)
                         source: model.artUrl ? ("image://art/" + model.artUrl) : ""
                     }
                 }

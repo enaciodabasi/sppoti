@@ -6,7 +6,10 @@
 #include <span>
 #include <utility>
 
+#ifdef SPPOTI_ENABLE_LIBRESPOT
 #include "core/audio/librespot_source.hpp"
+#endif
+#include "core/audio/soloist_backend.hpp"
 
 namespace sppoti::core {
 
@@ -46,16 +49,27 @@ AppService::AppService(AppServiceDeps deps)
 
     if (deps.playback_backend) {
         playback_backend_ = std::move(deps.playback_backend);
+    } else if (deps.pcm_source) {
+#ifdef SPPOTI_ENABLE_LIBRESPOT
+        librespot_source_ = dynamic_cast<LibrespotPcmSource*>(deps.pcm_source.get());
+#endif
+        auto audio_output =
+            deps.audio_output ? std::move(deps.audio_output) : make_pipewire_output();
+        playback_backend_ =
+            std::make_unique<AudioEngine>(std::move(deps.pcm_source), std::move(audio_output));
     } else {
+#ifdef SPPOTI_ENABLE_LIBRESPOT
         const std::string sp_cache =
             cache_dir_.empty() ? "/tmp/sppoti_cache/sp_audio" : (cache_dir_ / "sp_audio").string();
-        auto pcm_source = deps.pcm_source ? std::move(deps.pcm_source)
-                                          : std::make_unique<LibrespotPcmSource>(sp_cache.c_str());
-        librespot_source_ = dynamic_cast<LibrespotPcmSource*>(pcm_source.get());
+        auto pcm_source = std::make_unique<LibrespotPcmSource>(sp_cache.c_str());
+        librespot_source_ = pcm_source.get();
         auto audio_output =
             deps.audio_output ? std::move(deps.audio_output) : make_pipewire_output();
         playback_backend_ =
             std::make_unique<AudioEngine>(std::move(pcm_source), std::move(audio_output));
+#else
+        playback_backend_ = std::make_unique<SoloistPlaybackBackend>();
+#endif
     }
 
     playback_backend_->set_on_track_ended(
@@ -82,7 +96,9 @@ AppService::AppService(AppServiceDeps deps)
     auto tok_res = secret_store_->load_tokens();
     if (tok_res.has_value()) {
         snapshot_.authenticated = true;
+#ifdef SPPOTI_ENABLE_LIBRESPOT
         if (librespot_source_) librespot_source_->connect_streaming();
+#endif
     }
 
     if (db_) {
@@ -595,7 +611,9 @@ void AppService::startLogin() {
         };
         auto res = oauth_->login(std::chrono::milliseconds(180000), on_url);
         if (!res) return set_error(res.error(), [this]() { startLogin(); });
+#ifdef SPPOTI_ENABLE_LIBRESPOT
         if (librespot_source_) librespot_source_->connect_streaming();
+#endif
         {
             std::lock_guard lock(mutex_);
             snapshot_.authenticated = true;

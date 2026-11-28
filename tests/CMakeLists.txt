@@ -2,7 +2,7 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus)
 
-foreach(test_name IN ITEMS
+set(SPPOTI_CORE_TESTS
     types_test
     ring_buffer_test
     audio_engine_test
@@ -11,12 +11,19 @@ foreach(test_name IN ITEMS
     image_cache_test
     oauth_test
     spotify_api_test
-    librespot_source_test
     soloist_backend_test
     app_service_test
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    list(APPEND SPPOTI_CORE_TESTS librespot_source_test)
+endif()
+
+foreach(test_name IN ITEMS ${SPPOTI_CORE_TESTS})
     add_executable(${test_name} core/${test_name}.cpp)
-    target_link_libraries(${test_name} PRIVATE sppoti_core sp_bridge GTest::gtest_main)
+    target_link_libraries(${test_name} PRIVATE sppoti_core GTest::gtest_main)
+    if(SPPOTI_ENABLE_LIBRESPOT)
+        target_link_libraries(${test_name} PRIVATE sp_bridge)
+    endif()
     target_compile_options(${test_name} PRIVATE -Wall -Wextra)
     gtest_discover_tests(${test_name})
 endforeach()
@@ -29,9 +36,11 @@ target_include_directories(models_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(models_test PRIVATE
     sppoti_models
     Qt6::Test
-    sp_bridge
     GTest::gtest
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_link_libraries(models_test PRIVATE sp_bridge)
+endif()
 target_compile_options(models_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(models_test)
 
@@ -46,9 +55,11 @@ target_link_libraries(qml_smoke_test PRIVATE
     Qt6::Test
     Qt6::Qml
     Qt6::Quick
-    sp_bridge
     GTest::gtest
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_link_libraries(qml_smoke_test PRIVATE sp_bridge)
+endif()
 add_dependencies(qml_smoke_test workerscriptplugin)
 target_compile_options(qml_smoke_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(qml_smoke_test)
@@ -62,8 +73,10 @@ target_link_libraries(mpris_adapter_test PRIVATE
     sppoti_models
     Qt6::Test
     Qt6::DBus
-    sp_bridge
     GTest::gtest
 )
+if(SPPOTI_ENABLE_LIBRESPOT)
+    target_link_libraries(mpris_adapter_test PRIVATE sp_bridge)
+endif()
 target_compile_options(mpris_adapter_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(mpris_adapter_test)

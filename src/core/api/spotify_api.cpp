@@ -28,9 +28,18 @@ uint32_t get_uint32(const nlohmann::json& j, std::string_view key, uint32_t defa
 
 std::string extract_image_url(const nlohmann::json& j) {
     if (j.contains("images") && j["images"].is_array() && !j["images"].empty()) {
-        const auto& img0 = j["images"][0];
-        if (img0.is_object() && img0.contains("url") && img0["url"].is_string()) {
-            return img0["url"].get<std::string>();
+        const auto& imgs = j["images"];
+        // Prefer ~300px image over 640px to reduce bandwidth and texture memory.
+        for (const auto& img : imgs) {
+            if (img.is_object() && img.contains("width") && img["width"].is_number() &&
+                img.contains("url") && img["url"].is_string()) {
+                const int w = img["width"].get<int>();
+                if (w >= 200 && w <= 360) return img["url"].get<std::string>();
+            }
+        }
+        const auto& chosen = (imgs.size() >= 2) ? imgs[imgs.size() / 2] : imgs[0];
+        if (chosen.is_object() && chosen.contains("url") && chosen["url"].is_string()) {
+            return chosen["url"].get<std::string>();
         }
     }
     return "";

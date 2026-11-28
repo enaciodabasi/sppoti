@@ -18,10 +18,10 @@ cmake --build --preset dev
 ./build/dev/src/app/sppoti
 ```
 
-Release build:
+Release build (optionally pass `-DSPPOTI_ENABLE_LIBRESPOT=OFF` for a leaner Soloist-only binary without Rust `librespot`):
 
 ```bash
-cmake -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPPOTI_ENABLE_LIBRESPOT=OFF
 cmake --build build/release
 ./build/release/src/app/sppoti
 ```
