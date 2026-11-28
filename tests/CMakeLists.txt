@@ -11,6 +11,7 @@ foreach(test_name IN ITEMS
     oauth_test
     spotify_api_test
     librespot_source_test
+    app_service_test
 )
     add_executable(${test_name} core/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE sppoti_core sp_bridge GTest::gtest_main)

@@ -1,0 +1,117 @@
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "core/api/http_client.hpp"
+#include "core/api/spotify_api.hpp"
+#include "core/audio/audio_engine.hpp"
+#include "core/audio/audio_output.hpp"
+#include "core/audio/pcm_source.hpp"
+#include "core/auth/oauth_client.hpp"
+#include "core/auth/secret_store.hpp"
+#include "core/cache/image_cache.hpp"
+#include "core/cache/library_db.hpp"
+#include "core/playback/playback_controller.hpp"
+#include "core/types.hpp"
+
+namespace sppoti::core {
+
+class LibrespotPcmSource;
+
+struct AppServiceDeps {
+    std::filesystem::path db_path{};
+    std::filesystem::path cache_dir{};
+    std::shared_ptr<IHttpClient> http_client{};
+    std::shared_ptr<ISecretStore> secret_store{};
+    std::unique_ptr<IAudioOutput> audio_output{};
+    std::unique_ptr<IPcmSource> pcm_source{};
+};
+
+class AppService {
+public:
+    using Observer = std::function<void(const StateSnapshot&)>;
+
+    explicit AppService(AppServiceDeps deps);
+    ~AppService();
+
+    AppService(const AppService&) = delete;
+    AppService& operator=(const AppService&) = delete;
+    AppService(AppService&&) = delete;
+    AppService& operator=(AppService&&) = delete;
+
+    uint64_t subscribe(Observer cb);
+    void unsubscribe(uint64_t id);
+    StateSnapshot snapshot() const;
+
+    void startLogin();
+    void logout();
+    void refreshLibrary();
+    void openPlaylist(std::string playlist_id);
+    void search(std::string query);
+    std::vector<Track> filterLocalTracks(std::string_view query, size_t limit = 100) const;
+
+    void playTrack(std::string track_uri, std::vector<Track> context_tracks, size_t start_index);
+    void togglePlayPause();
+    void seekMs(uint32_t pos_ms);
+    void nextTrack();
+    void previousTrack();
+    void enqueueTrack(Track track);
+    void setVolume(float linear_0_to_1);
+    void setMuted(bool muted);
+    void setShuffle(bool enabled);
+    void cycleRepeat();
+    void retryLastError();
+
+    std::shared_ptr<ImageCache> image_cache() const { return image_cache_; }
+
+private:
+    void enqueue_task(std::function<void()> task);
+    void worker_loop();
+    void notify_observers();
+    void update_playback_locked();
+    void set_error(AppError err, std::function<void()> retry_fn);
+    template <typename Action>
+    void handle_playback_transition(Action&& act);
+    std::expected<void, AppError> do_sync_library();
+
+    std::filesystem::path db_path_, cache_dir_;
+    std::shared_ptr<IHttpClient> http_client_;
+    std::shared_ptr<ISecretStore> secret_store_;
+    std::shared_ptr<OAuthClient> oauth_;
+    std::unique_ptr<SpotifyApi> spotify_api_;
+    std::unique_ptr<AudioEngine> audio_engine_;
+    PlaybackController playback_controller_;
+    std::optional<LibraryDb> db_;
+    std::shared_ptr<ImageCache> image_cache_;
+    LibrespotPcmSource* librespot_source_{nullptr};
+    std::string active_playlist_id_{};
+
+    mutable std::mutex mutex_;
+    StateSnapshot snapshot_;
+    float volume_{1.0f};
+    bool muted_{false};
+    uint64_t next_sub_id_{1};
+    std::vector<std::pair<uint64_t, Observer>> observers_;
+    std::function<void()> last_retry_action_;
+
+    std::mutex queue_mutex_;
+    std::condition_variable queue_cv_;
+    std::queue<std::function<void()>> task_queue_;
+    std::atomic<bool> stop_worker_{false};
+    std::vector<std::thread> worker_threads_;
+};
+
+}  // namespace sppoti::core
