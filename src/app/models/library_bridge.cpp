@@ -66,6 +66,82 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         playlists_ = std::move(list);
         emit playlistsChanged();
     }
+
+    QVariantList albums_list;
+    albums_list.reserve(static_cast<int>(snap.search_results.albums.size()));
+    for (const auto& a : snap.search_results.albums) {
+        albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
+                                       {"uri", QString::fromStdString(a.uri)},
+                                       {"name", QString::fromStdString(a.name)},
+                                       {"artist", QString::fromStdString(a.artist)},
+                                       {"artUrl", QString::fromStdString(a.art_url)},
+                                       {"releaseDate", QString::fromStdString(a.release_date)},
+                                       {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+    }
+
+    QVariantList artists_list;
+    artists_list.reserve(static_cast<int>(snap.search_results.artists.size()));
+    for (const auto& ar : snap.search_results.artists) {
+        artists_list.append(QVariantMap{{"id", QString::fromStdString(ar.id)},
+                                        {"uri", QString::fromStdString(ar.uri)},
+                                        {"name", QString::fromStdString(ar.name)},
+                                        {"imageUrl", QString::fromStdString(ar.image_url)}});
+    }
+
+    if (search_albums_ != albums_list || search_artists_ != artists_list) {
+        search_albums_ = std::move(albums_list);
+        search_artists_ = std::move(artists_list);
+        emit searchResultsChanged();
+    }
+
+    QVariantList active_albums_list;
+    active_albums_list.reserve(static_cast<int>(snap.active_albums.size()));
+    for (const auto& a : snap.active_albums) {
+        active_albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
+                                              {"uri", QString::fromStdString(a.uri)},
+                                              {"name", QString::fromStdString(a.name)},
+                                              {"artist", QString::fromStdString(a.artist)},
+                                              {"artUrl", QString::fromStdString(a.art_url)},
+                                              {"releaseDate", QString::fromStdString(a.release_date)},
+                                              {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+    }
+
+    const QString title = QString::fromStdString(snap.active_title);
+    const QString subtitle = QString::fromStdString(snap.active_subtitle);
+    const QString art = QString::fromStdString(snap.active_art_url);
+    const QString kind = QString::fromStdString(snap.active_kind);
+    if (active_title_ != title || active_subtitle_ != subtitle || active_art_url_ != art ||
+        active_kind_ != kind || active_albums_ != active_albums_list) {
+        active_title_ = title;
+        active_subtitle_ = subtitle;
+        active_art_url_ = art;
+        active_kind_ = kind;
+        active_albums_ = std::move(active_albums_list);
+        emit activeViewChanged();
+    }
+}
+
+void LibraryBridge::openAlbum(const QVariantMap& album) {
+    if (!app_service_) return;
+    sppoti::core::Album a;
+    a.id = album.value("id").toString().toStdString();
+    a.uri = album.value("uri").toString().toStdString();
+    a.name = album.value("name").toString().toStdString();
+    a.artist = album.value("artist").toString().toStdString();
+    a.art_url = album.value("artUrl").toString().toStdString();
+    a.release_date = album.value("releaseDate").toString().toStdString();
+    a.total_tracks = album.value("totalTracks").toUInt();
+    app_service_->openAlbum(std::move(a));
+}
+
+void LibraryBridge::openArtist(const QVariantMap& artist) {
+    if (!app_service_) return;
+    sppoti::core::Artist ar;
+    ar.id = artist.value("id").toString().toStdString();
+    ar.uri = artist.value("uri").toString().toStdString();
+    ar.name = artist.value("name").toString().toStdString();
+    ar.image_url = artist.value("imageUrl").toString().toStdString();
+    app_service_->openArtist(std::move(ar));
 }
 
 }  // namespace sppoti::app

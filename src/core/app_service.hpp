@@ -62,7 +62,10 @@ public:
     void startLogin();
     void logout();
     void refreshLibrary();
+    void openLikedTracks();
     void openPlaylist(std::string playlist_id);
+    void openAlbum(Album album);
+    void openArtist(Artist artist);
     void search(std::string query);
     std::vector<Track> filterLocalTracks(std::string_view query, size_t limit = 100) const;
 

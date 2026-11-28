@@ -24,6 +24,13 @@ public:
     std::expected<std::vector<Playlist>, AppError> get_user_playlists(uint32_t page_limit = 50);
     std::expected<std::vector<Track>, AppError> get_playlist_tracks(std::string_view playlist_id,
                                                                     uint32_t page_limit = 50);
+    std::expected<std::vector<Track>, AppError> get_album_tracks(
+        std::string_view album_id, std::string_view album_name = "",
+        std::string_view album_art_url = "", uint32_t page_limit = 50);
+    std::expected<std::vector<Track>, AppError> get_artist_top_tracks(
+        std::string_view artist_id, std::string_view artist_name = "");
+    std::expected<std::vector<Album>, AppError> get_artist_albums(
+        std::string_view artist_id, std::string_view artist_name = "", uint32_t limit = 10);
     std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 10);
 
     void set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn);

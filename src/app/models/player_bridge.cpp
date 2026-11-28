@@ -9,6 +9,17 @@ namespace sppoti::app {
 
 PlayerBridge::PlayerBridge(std::shared_ptr<sppoti::core::AppService> app_service, QObject* parent)
     : QObject(parent), app_service_(std::move(app_service)) {
+    position_timer_.setInterval(250);
+    connect(&position_timer_, &QTimer::timeout, this, [this]() {
+        if (!playing_) return;
+        int next_pos = base_position_ms_ + static_cast<int>(elapsed_timer_.elapsed());
+        if (duration_ms_ > 0 && next_pos > duration_ms_) next_pos = duration_ms_;
+        if (position_ms_ != next_pos) {
+            position_ms_ = next_pos;
+            emit positionMsChanged();
+        }
+    });
+
     if (app_service_) {
         applySnapshot(app_service_->snapshot());
         QPointer<PlayerBridge> self(this);
@@ -32,7 +43,8 @@ PlayerBridge::~PlayerBridge() {
 
 void PlayerBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     const bool is_play = (snap.playback.status == sppoti::core::PlaybackStatus::Playing);
-    if (playing_ != is_play) {
+    const bool play_changed = (playing_ != is_play);
+    if (play_changed) {
         playing_ = is_play;
         emit playingChanged();
     }
@@ -43,10 +55,39 @@ void PlayerBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         emit bufferingChanged();
     }
 
-    const int pos = static_cast<int>(snap.playback.position_ms);
-    if (position_ms_ != pos) {
-        position_ms_ = pos;
-        emit positionMsChanged();
+    const int new_dur = snap.playback.current_track
+                            ? static_cast<int>(snap.playback.current_track->duration_ms)
+                            : 0;
+    duration_ms_ = new_dur;
+
+    const std::string new_uri =
+        snap.playback.current_track ? snap.playback.current_track->uri : "";
+    const std::string prev_uri = current_track_.value("uri").toString().toStdString();
+    const bool track_changed = (new_uri != prev_uri);
+    const int snap_pos = static_cast<int>(snap.playback.position_ms);
+
+    // Resync position anchor on track change, seek, or non-zero snapshot update.
+    if (track_changed || snap_pos != base_position_ms_ || !is_play) {
+        if (track_changed || snap_pos != base_position_ms_ ||
+            snap.playback.status == sppoti::core::PlaybackStatus::Stopped) {
+            base_position_ms_ = snap_pos;
+            if (position_ms_ != snap_pos) {
+                position_ms_ = snap_pos;
+                emit positionMsChanged();
+            }
+        } else if (!is_play && play_changed) {
+            base_position_ms_ = position_ms_;
+        }
+        elapsed_timer_.restart();
+    } else if (play_changed && is_play) {
+        base_position_ms_ = position_ms_;
+        elapsed_timer_.restart();
+    }
+
+    if (is_play) {
+        if (!position_timer_.isActive()) position_timer_.start();
+    } else {
+        if (position_timer_.isActive()) position_timer_.stop();
     }
 
     if (std::abs(volume_ - snap.playback.volume) > 0.001f) {

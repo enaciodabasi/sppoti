@@ -6,6 +6,7 @@ Rectangle {
     property string currentView: "tracks"
     property string activePlaylistId: ""
     signal viewRequested(string view)
+    signal playlistSelected(string playlistId)
 
     Theme { id: theme }
 
@@ -55,7 +56,11 @@ Rectangle {
             }
             MouseArea {
                 id: homeMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onClicked: { root.activePlaylistId = ""; root.currentView = "tracks"; root.viewRequested("tracks"); }
+                onClicked: {
+                    root.activePlaylistId = "";
+                    if (typeof library !== "undefined" && library) library.openHome();
+                    root.currentView = "tracks"; root.viewRequested("tracks");
+                }
             }
         }
 
@@ -107,7 +112,8 @@ Rectangle {
                     onClicked: {
                         root.activePlaylistId = modelData.id || "";
                         if (typeof library !== "undefined" && library) library.selectPlaylist(modelData.id);
-                        root.currentView = "tracks"; root.viewRequested("tracks");
+                        root.currentView = "tracks";
+                        root.playlistSelected(modelData.id || "");
                     }
                 }
             }

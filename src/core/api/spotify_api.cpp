@@ -325,6 +325,117 @@ std::expected<std::vector<Track>, AppError> SpotifyApi::get_playlist_tracks(
     return res;
 }
 
+std::expected<std::vector<Track>, AppError> SpotifyApi::get_album_tracks(
+    std::string_view album_id, std::string_view album_name, std::string_view album_art_url,
+    uint32_t page_limit) {
+    const std::string fallback_album(album_name);
+    const std::string fallback_art(album_art_url);
+    return paginate<Track>(
+        "https://api.spotify.com/v1/albums/" + url_encode(album_id) +
+            "/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
+        [&](const nlohmann::json& item, std::vector<Track>& out) {
+            if (!item.is_object()) return;
+            Track t = parse_track(item);
+            if (t.album.empty()) t.album = fallback_album;
+            if (t.art_url.empty()) t.art_url = fallback_art;
+            out.push_back(std::move(t));
+        });
+}
+
+std::expected<std::vector<Track>, AppError> SpotifyApi::get_artist_top_tracks(
+    std::string_view artist_id, std::string_view artist_name) {
+    if (!artist_name.empty()) {
+        std::vector<Track> merged;
+        const std::string encoded_q = url_encode("artist:\"" + std::string(artist_name) + "\"");
+        for (uint32_t offset : {0u, 10u}) {
+            HttpRequest sreq{"GET", "https://api.spotify.com/v1/search?q=" + encoded_q +
+                                        "&type=track&limit=10&offset=" + std::to_string(offset)};
+            auto sres = send_with_retry(sreq);
+            if (!sres) {
+                if (merged.empty()) return std::unexpected(sres.error());
+                break;
+            }
+            try {
+                auto sj = nlohmann::json::parse(sres->body);
+                std::vector<Track> page;
+                extract_items(sj, "tracks", page, parse_track);
+                for (auto& t : page) {
+                    const bool dup = std::any_of(merged.begin(), merged.end(),
+                                                 [&](const Track& x) { return x.id == t.id; });
+                    if (!dup) merged.push_back(std::move(t));
+                }
+                if (page.size() < 10) break;
+            } catch (...) {
+                break;
+            }
+        }
+        return merged;
+    }
+
+    HttpRequest req{"GET",
+                    "https://api.spotify.com/v1/artists/" + url_encode(artist_id) + "/top-tracks"};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        std::vector<Track> tracks;
+        if (j.contains("tracks") && j["tracks"].is_array()) {
+            for (const auto& item : j["tracks"]) {
+                if (item.is_object()) tracks.push_back(parse_track(item));
+            }
+        }
+        return tracks;
+    } catch (const std::exception& e) {
+        std::cerr << "[spotify_api] Failed to parse artist top tracks\n";
+        return std::unexpected(AppError{
+            1022, "Failed to parse artist top tracks: " + std::string(e.what()), false});
+    }
+}
+
+std::expected<std::vector<Album>, AppError> SpotifyApi::get_artist_albums(
+    std::string_view artist_id, std::string_view artist_name, uint32_t limit) {
+    const uint32_t clamped = std::clamp(limit, 1u, 10u);
+    auto res = paginate<Album>(
+        "https://api.spotify.com/v1/artists/" + url_encode(artist_id) +
+            "/albums?include_groups=album,single&limit=" + std::to_string(clamped) + "&offset=0",
+        [](const nlohmann::json& item, std::vector<Album>& out) {
+            if (!item.is_object()) return;
+            Album a = parse_album(item);
+            const bool dup = std::any_of(out.begin(), out.end(),
+                                         [&](const Album& x) { return x.id == a.id; });
+            if (!dup) out.push_back(std::move(a));
+        });
+    if (res) return res;
+
+    if ((res.error().code == 403 || res.error().code == 404) && !artist_name.empty()) {
+        std::vector<Album> merged;
+        const std::string encoded_q = url_encode("artist:\"" + std::string(artist_name) + "\"");
+        for (uint32_t offset = 0; offset < 50; offset += clamped) {
+            HttpRequest sreq{"GET", "https://api.spotify.com/v1/search?q=" + encoded_q +
+                                        "&type=album&limit=" + std::to_string(clamped) +
+                                        "&offset=" + std::to_string(offset)};
+            auto sres = send_with_retry(sreq);
+            if (!sres) break;
+            try {
+                auto sj = nlohmann::json::parse(sres->body);
+                std::vector<Album> page;
+                extract_items(sj, "albums", page, parse_album);
+                for (auto& a : page) {
+                    const bool dup = std::any_of(merged.begin(), merged.end(),
+                                                 [&](const Album& x) { return x.id == a.id; });
+                    if (!dup) merged.push_back(std::move(a));
+                }
+                if (page.size() < clamped) break;
+            } catch (...) {
+                break;
+            }
+        }
+        if (!merged.empty()) return merged;
+    }
+    return std::unexpected(res.error());
+}
+
 std::expected<SearchResults, AppError> SpotifyApi::search(std::string_view query, uint32_t limit) {
     if (query.find_first_not_of(" \t\r\n") == std::string_view::npos) {
         return SearchResults{};

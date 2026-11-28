@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
@@ -93,10 +95,12 @@ private:
     bool playing_{false}, buffering_{false}, muted_{false}, shuffle_{false};
     QVariantMap current_track_{};
     std::string current_art_url_{};
-    int position_ms_{0}, repeat_mode_{0};
+    int position_ms_{0}, base_position_ms_{0}, duration_ms_{0}, repeat_mode_{0};
     float volume_{1.0f};
     QColor accent_color_{30, 215, 96};
     QString error_banner_{};
+    QTimer position_timer_;
+    QElapsedTimer elapsed_timer_;
 };
 
 }  // namespace sppoti::app

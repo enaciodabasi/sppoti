@@ -3,7 +3,10 @@ import QtQuick
 Item {
     id: root
     objectName: "searchView"
+    signal albumOpened(var albumData)
+    signal artistOpened(var artistData)
     function focusSearch() { searchInput.forceActiveFocus(); }
+    onVisibleChanged: if (!visible) searchInput.focus = false
 
     Theme { id: theme }
 
@@ -36,7 +39,9 @@ Item {
                 searchDebounce.stop();
                 var q = text.trim();
                 if (typeof library !== "undefined" && library && q.length > 0) library.search(q);
+                searchInput.focus = false;
             }
+            Keys.onEscapePressed: searchInput.focus = false
             Text {
                 anchors.fill: parent; text: "What do you want to play? (Ctrl+K)"; color: theme.textMuted; font.pixelSize: 13
                 visible: !searchInput.text && !searchInput.activeFocus
@@ -59,31 +64,133 @@ Item {
         }
     }
 
-    ListView {
-        id: resultsList
+    Flickable {
+        id: searchScroll
         anchors.top: searchBox.bottom; anchors.topMargin: 12; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-        clip: true; reuseItems: true; model: typeof library !== "undefined" && library ? library.searchResultsModel : null
-        delegate: Rectangle {
-            width: resultsList.width; height: 48; radius: theme.radius
-            color: mouseArea.containsMouse ? theme.surfaceHover : "transparent"
-            Row {
-                anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16; spacing: 12
-                Image {
-                    width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
-                    asynchronous: true; fillMode: Image.PreserveAspectCrop
-                    source: model.artUrl ? ("image://art/" + model.artUrl) : ""
+        clip: true
+        contentWidth: width
+        contentHeight: contentCol.implicitHeight + 24
+
+        Column {
+            id: contentCol
+            width: searchScroll.width
+            spacing: 18
+
+            // Artists shelf
+            Column {
+                width: parent.width; spacing: 8
+                visible: typeof library !== "undefined" && library && library.searchArtists.length > 0
+                Text { leftPadding: 16; text: "Artists"; color: theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold }
+                ListView {
+                    id: artistShelf
+                    width: parent.width; height: 148; orientation: ListView.Horizontal; spacing: 12
+                    leftMargin: 16; rightMargin: 16; clip: true
+                    model: typeof library !== "undefined" && library ? library.searchArtists : []
+                    delegate: Rectangle {
+                        width: 124; height: 144; radius: 8
+                        color: artMa.containsMouse ? theme.surfaceHover : theme.surface
+                        Column {
+                            anchors.fill: parent; anchors.margins: 10; spacing: 8
+                            Rectangle {
+                                width: 92; height: 92; radius: 46; color: theme.surfaceElevated; clip: true
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                Image {
+                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    source: modelData.imageUrl ? ("image://art/" + modelData.imageUrl) : ""
+                                }
+                            }
+                            Text {
+                                width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                                text: modelData.name || ""; color: theme.textPrimary; font.pixelSize: 12; font.weight: Font.DemiBold
+                            }
+                        }
+                        MouseArea {
+                            id: artMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                searchInput.focus = false;
+                                if (typeof library !== "undefined" && library) library.openArtist(modelData);
+                                root.artistOpened(modelData);
+                            }
+                        }
+                    }
                 }
-                Column {
-                    width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 2
-                    Text { width: parent.width; elide: Text.ElideRight; text: model.title || ""; color: model.isPlaying ? theme.accent : theme.textPrimary; font.pixelSize: 13; font.weight: Font.DemiBold }
-                    Text { width: parent.width; elide: Text.ElideRight; text: (model.artist || "") + " • " + (model.album || ""); color: theme.textSecondary; font.pixelSize: 11 }
-                }
-                Text { width: 50; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight; text: root.formatTime(model.durationMs); color: theme.textSecondary; font.pixelSize: 12 }
             }
-            MouseArea {
-                id: mouseArea
-                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                onDoubleClicked: if (typeof player !== "undefined" && player) player.playTrack(model.uri)
+
+            // Albums shelf
+            Column {
+                width: parent.width; spacing: 8
+                visible: typeof library !== "undefined" && library && library.searchAlbums.length > 0
+                Text { leftPadding: 16; text: "Albums"; color: theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold }
+                ListView {
+                    id: albumShelf
+                    width: parent.width; height: 176; orientation: ListView.Horizontal; spacing: 12
+                    leftMargin: 16; rightMargin: 16; clip: true
+                    model: typeof library !== "undefined" && library ? library.searchAlbums : []
+                    delegate: Rectangle {
+                        width: 136; height: 172; radius: 8
+                        color: albMa.containsMouse ? theme.surfaceHover : theme.surface
+                        Column {
+                            anchors.fill: parent; anchors.margins: 10; spacing: 6
+                            Rectangle {
+                                width: 116; height: 116; radius: 6; color: theme.surfaceElevated; clip: true
+                                Image {
+                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    source: modelData.artUrl ? ("image://art/" + modelData.artUrl) : ""
+                                }
+                            }
+                            Text { width: parent.width; elide: Text.ElideRight; text: modelData.name || ""; color: theme.textPrimary; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            Text {
+                                width: parent.width; elide: Text.ElideRight
+                                text: (modelData.releaseDate ? modelData.releaseDate.slice(0, 4) + " • " : "") + (modelData.artist || "")
+                                color: theme.textSecondary; font.pixelSize: 11
+                            }
+                        }
+                        MouseArea {
+                            id: albMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                searchInput.focus = false;
+                                if (typeof library !== "undefined" && library) library.openAlbum(modelData);
+                                root.albumOpened(modelData);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tracks section
+            Column {
+                width: parent.width; spacing: 6
+                visible: resultsList.count > 0
+                Text { leftPadding: 16; text: "Songs"; color: theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold }
+                Repeater {
+                    id: resultsList
+                    model: typeof library !== "undefined" && library ? library.searchResultsModel : null
+                    delegate: Rectangle {
+                        width: contentCol.width; height: 48; radius: theme.radius
+                        color: mouseArea.containsMouse ? theme.surfaceHover : "transparent"
+                        Row {
+                            anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16; spacing: 12
+                            Rectangle {
+                                width: 34; height: 34; radius: 4; color: theme.surfaceElevated; clip: true; anchors.verticalCenter: parent.verticalCenter
+                                Image {
+                                    anchors.fill: parent; asynchronous: true; fillMode: Image.PreserveAspectCrop
+                                    source: model.artUrl ? ("image://art/" + model.artUrl) : ""
+                                }
+                            }
+                            Column {
+                                width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                                Text { width: parent.width; elide: Text.ElideRight; text: model.title || ""; color: model.isPlaying ? theme.accent : theme.textPrimary; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                Text { width: parent.width; elide: Text.ElideRight; text: (model.artist || "") + " • " + (model.album || ""); color: theme.textSecondary; font.pixelSize: 11 }
+                            }
+                            Text { width: 50; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight; text: root.formatTime(model.durationMs); color: theme.textSecondary; font.pixelSize: 12 }
+                        }
+                        MouseArea {
+                            id: mouseArea
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onDoubleClicked: if (typeof player !== "undefined" && player) player.playTrack(model.uri)
+                        }
+                    }
+                }
             }
         }
     }

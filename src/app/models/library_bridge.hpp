@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 #include <memory>
 
 #include "app/models/queue_list_model.hpp"
@@ -22,6 +23,13 @@ class LibraryBridge : public QObject {
     Q_PROPERTY(QObject* queueModel READ queueModel CONSTANT)
     Q_PROPERTY(QObject* searchResultsModel READ searchResultsModel CONSTANT)
     Q_PROPERTY(QVariantList playlists READ playlists NOTIFY playlistsChanged)
+    Q_PROPERTY(QVariantList searchAlbums READ searchAlbums NOTIFY searchResultsChanged)
+    Q_PROPERTY(QVariantList searchArtists READ searchArtists NOTIFY searchResultsChanged)
+    Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY activeViewChanged)
+    Q_PROPERTY(QString activeSubtitle READ activeSubtitle NOTIFY activeViewChanged)
+    Q_PROPERTY(QString activeArtUrl READ activeArtUrl NOTIFY activeViewChanged)
+    Q_PROPERTY(QString activeKind READ activeKind NOTIFY activeViewChanged)
+    Q_PROPERTY(QVariantList activeAlbums READ activeAlbums NOTIFY activeViewChanged)
 
 public:
     explicit LibraryBridge(std::shared_ptr<sppoti::core::AppService> app_service,
@@ -35,6 +43,13 @@ public:
     QObject* queueModel() const noexcept { return queue_model_; }
     QObject* searchResultsModel() const noexcept { return search_results_model_; }
     QVariantList playlists() const { return playlists_; }
+    QVariantList searchAlbums() const { return search_albums_; }
+    QVariantList searchArtists() const { return search_artists_; }
+    QString activeTitle() const { return active_title_; }
+    QString activeSubtitle() const { return active_subtitle_; }
+    QString activeArtUrl() const { return active_art_url_; }
+    QString activeKind() const { return active_kind_; }
+    QVariantList activeAlbums() const { return active_albums_; }
 
     Q_INVOKABLE void login() {
         if (app_service_) app_service_->startLogin();
@@ -45,9 +60,14 @@ public:
     Q_INVOKABLE void refreshLibrary() {
         if (app_service_) app_service_->refreshLibrary();
     }
+    Q_INVOKABLE void openHome() {
+        if (app_service_) app_service_->openLikedTracks();
+    }
     Q_INVOKABLE void selectPlaylist(const QString& id) {
         if (app_service_) app_service_->openPlaylist(id.toStdString());
     }
+    Q_INVOKABLE void openAlbum(const QVariantMap& album);
+    Q_INVOKABLE void openArtist(const QVariantMap& artist);
     Q_INVOKABLE void search(const QString& q) {
         if (app_service_) app_service_->search(q.toStdString());
     }
@@ -57,6 +77,8 @@ signals:
     void syncingChanged();
     void userDisplayNameChanged();
     void playlistsChanged();
+    void searchResultsChanged();
+    void activeViewChanged();
 
 private:
     void applySnapshot(const sppoti::core::StateSnapshot& snapshot);
@@ -66,6 +88,10 @@ private:
     bool authenticated_{false}, syncing_{false};
     QString user_display_name_{};
     QVariantList playlists_{};
+    QVariantList search_albums_{};
+    QVariantList search_artists_{};
+    QString active_title_{}, active_subtitle_{}, active_art_url_{}, active_kind_{};
+    QVariantList active_albums_{};
     TrackListModel* active_tracks_model_{nullptr};
     QueueListModel* queue_model_{nullptr};
     TrackListModel* search_results_model_{nullptr};

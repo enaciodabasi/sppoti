@@ -78,6 +78,11 @@ struct StateSnapshot {
     std::string user_display_name{};
     std::vector<Playlist> playlists{};
     std::vector<Track> active_tracks{};
+    std::vector<Album> active_albums{};
+    std::string active_title{};
+    std::string active_subtitle{};
+    std::string active_art_url{};
+    std::string active_kind{};
     PlaybackState playback{};
     QueueState queue{};
     SearchResults search_results{};
