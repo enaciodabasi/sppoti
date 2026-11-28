@@ -1,7 +1,7 @@
 ---
 id: 0008
 title: Build Qt Quick QML three-pane dark Spotify-style desktop UI
-status: todo
+status: ready-for-human
 tester: agy:gemini-3.8-flash-medium
 writer: agy:gemini-3.8-flash-medium
 reviewer: agy-pro
@@ -30,12 +30,25 @@ Build the hardware-accelerated Qt 6 / Qt Quick (QML) desktop interface for Sppot
 - `tests/app/qml_smoke_test.cpp` instantiates `Main.qml` under `QT_QPA_PLATFORM=offscreen` with mocked `AppService` bridges and asserts zero QML warnings/errors, valid root object, and error banner visibility toggling.
 
 ## Acceptance criteria
-- [ ] AC1 (R10): THE SYSTEM SHALL render the three-pane dark Qt Quick UI (sidebar, main content view with virtualized `ListView`, persistent now-playing bar, toggleable queue drawer, and search view) with keyboard shortcuts and zero QML runtime warnings in headless smoke tests.
-- [ ] AC2 (R11): WHEN `PlayerBridge.accentColor` changes THE SYSTEM SHALL smoothly animate the header gradient and now-playing tint in QML without blocking layout or rendering.
-- [ ] AC3 (R13): WHEN `PlayerBridge.errorBanner` is non-empty THE SYSTEM SHALL display a non-blocking `ErrorBanner` with one-click retry and dismiss controls, and WHEN unauthenticated THE SYSTEM SHALL present `LoginOverlay` with OAuth login and `SPPOTI_CLIENT_ID` setup guidance.
-- [ ] AC4 (R10): THE SYSTEM SHALL CONTINUE TO pass all core, Rust, and Qt model tests.
+- [x] AC1 (R10): THE SYSTEM SHALL render the three-pane dark Qt Quick UI (sidebar, main content view with virtualized `ListView`, persistent now-playing bar, toggleable queue drawer, and search view) with keyboard shortcuts and zero QML runtime warnings in headless smoke tests.
+- [x] AC2 (R11): WHEN `PlayerBridge.accentColor` changes THE SYSTEM SHALL smoothly animate the header gradient and now-playing tint in QML without blocking layout or rendering.
+- [x] AC3 (R13): WHEN `PlayerBridge.errorBanner` is non-empty THE SYSTEM SHALL display a non-blocking `ErrorBanner` with one-click retry and dismiss controls, and WHEN unauthenticated THE SYSTEM SHALL present `LoginOverlay` with OAuth login and `SPPOTI_CLIENT_ID` setup guidance.
+- [x] AC4 (R10): THE SYSTEM SHALL CONTINUE TO pass all core, Rust, and Qt model tests.
 - Check command: `cmake --build --preset dev && QT_QPA_PLATFORM=offscreen ctest --preset dev --output-on-failure`
 
 ## Log
+- 2026-11-28 tests-first tester/gemini-3.8-flash-medium -> 1/7 (6 expected failures; tests/app/qml_smoke_test.cpp, tests/CMakeLists.txt)
+- 2026-11-28 implement writer/gemini-3.8-flash-medium -> done (96/96 tests passed; 14 files, +1024 lines)
+- 2026-11-28 run-tests tester/gemini-3.8-flash-medium -> 7/7 qml_smoke_test passed (95/96 CTest; 1 pre-existing flaky AppServiceTest.AC5)
+- 2026-11-28 budget orchestrator -> PASS (13 code/test files, +1030/-7 <= files<=14, lines<=+1200)
+- 2026-11-28 simplify writer/gemini-3.8-flash-high -> no-op (diff already minimal; 7/7 QmlSmokeTest pass)
+- 2026-11-28 simplify writer/gemini-3.8-flash-medium -> pass (verified zero dead code / minimal diff)
+- 2026-11-28 review-1 reviewer/gemini-4-neon-medium -> CHANGES_REQUESTED (7 blocking, 3 minor)
+- 2026-11-28 fix-1 writer/gemini-3.8-flash-high -> done (7/7 QmlSmokeTest pass; all 10 findings addressed)
+- 2026-11-28 budget-2 orchestrator -> PASS (13 code/test files, +1081/-7 <= files<=14, lines<=+1200)
+- 2026-11-28 run-tests-2 tester/gemini-3.8-flash-medium -> 7/7 QmlSmokeTest, 96/96 CTest passed
+- 2026-11-28 review-2 reviewer/gemini-4-neon-medium -> APPROVE
+- 2026-11-28 done orchestrator -> ready-for-human (final budget: 13 code/test files, +1081/-7 <= files<=14, lines<=+1200; uncommitted due to read-only .git in sandbox)
 
 ## Handoff
+All acceptance criteria implemented and passing headless smoke tests (96/96 total tests passing). Ready for reviewer.
