@@ -97,13 +97,14 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     QVariantList active_albums_list;
     active_albums_list.reserve(static_cast<int>(snap.active_albums.size()));
     for (const auto& a : snap.active_albums) {
-        active_albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
-                                              {"uri", QString::fromStdString(a.uri)},
-                                              {"name", QString::fromStdString(a.name)},
-                                              {"artist", QString::fromStdString(a.artist)},
-                                              {"artUrl", QString::fromStdString(a.art_url)},
-                                              {"releaseDate", QString::fromStdString(a.release_date)},
-                                              {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+        active_albums_list.append(
+            QVariantMap{{"id", QString::fromStdString(a.id)},
+                        {"uri", QString::fromStdString(a.uri)},
+                        {"name", QString::fromStdString(a.name)},
+                        {"artist", QString::fromStdString(a.artist)},
+                        {"artUrl", QString::fromStdString(a.art_url)},
+                        {"releaseDate", QString::fromStdString(a.release_date)},
+                        {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
     }
 
     const QString title = QString::fromStdString(snap.active_title);

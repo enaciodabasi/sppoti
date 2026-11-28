@@ -60,8 +60,7 @@ void PlayerBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
                             : 0;
     duration_ms_ = new_dur;
 
-    const std::string new_uri =
-        snap.playback.current_track ? snap.playback.current_track->uri : "";
+    const std::string new_uri = snap.playback.current_track ? snap.playback.current_track->uri : "";
     const std::string prev_uri = current_track_.value("uri").toString().toStdString();
     const bool track_changed = (new_uri != prev_uri);
     const int snap_pos = static_cast<int>(snap.playback.position_ms);

@@ -330,16 +330,15 @@ std::expected<std::vector<Track>, AppError> SpotifyApi::get_album_tracks(
     uint32_t page_limit) {
     const std::string fallback_album(album_name);
     const std::string fallback_art(album_art_url);
-    return paginate<Track>(
-        "https://api.spotify.com/v1/albums/" + url_encode(album_id) +
-            "/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
-        [&](const nlohmann::json& item, std::vector<Track>& out) {
-            if (!item.is_object()) return;
-            Track t = parse_track(item);
-            if (t.album.empty()) t.album = fallback_album;
-            if (t.art_url.empty()) t.art_url = fallback_art;
-            out.push_back(std::move(t));
-        });
+    return paginate<Track>("https://api.spotify.com/v1/albums/" + url_encode(album_id) +
+                               "/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
+                           [&](const nlohmann::json& item, std::vector<Track>& out) {
+                               if (!item.is_object()) return;
+                               Track t = parse_track(item);
+                               if (t.album.empty()) t.album = fallback_album;
+                               if (t.art_url.empty()) t.art_url = fallback_art;
+                               out.push_back(std::move(t));
+                           });
 }
 
 std::expected<std::vector<Track>, AppError> SpotifyApi::get_artist_top_tracks(
@@ -388,8 +387,8 @@ std::expected<std::vector<Track>, AppError> SpotifyApi::get_artist_top_tracks(
         return tracks;
     } catch (const std::exception& e) {
         std::cerr << "[spotify_api] Failed to parse artist top tracks\n";
-        return std::unexpected(AppError{
-            1022, "Failed to parse artist top tracks: " + std::string(e.what()), false});
+        return std::unexpected(
+            AppError{1022, "Failed to parse artist top tracks: " + std::string(e.what()), false});
     }
 }
 
@@ -402,8 +401,8 @@ std::expected<std::vector<Album>, AppError> SpotifyApi::get_artist_albums(
         [](const nlohmann::json& item, std::vector<Album>& out) {
             if (!item.is_object()) return;
             Album a = parse_album(item);
-            const bool dup = std::any_of(out.begin(), out.end(),
-                                         [&](const Album& x) { return x.id == a.id; });
+            const bool dup =
+                std::any_of(out.begin(), out.end(), [&](const Album& x) { return x.id == a.id; });
             if (!dup) out.push_back(std::move(a));
         });
     if (res) return res;
