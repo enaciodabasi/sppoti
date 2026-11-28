@@ -4,6 +4,9 @@ pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 pkg_check_modules(PNG REQUIRED IMPORTED_TARGET libpng)
 pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
 pkg_check_modules(CRYPTO REQUIRED IMPORTED_TARGET libcrypto)
+pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(NLOHMANN_JSON REQUIRED IMPORTED_TARGET nlohmann_json)
 
 add_library(sppoti_core STATIC
     audio/pipewire_output.cpp
@@ -12,6 +15,10 @@ add_library(sppoti_core STATIC
     cache/library_db.cpp
     cache/accent_color.cpp
     cache/image_cache.cpp
+    auth/libsecret_store.cpp
+    auth/oauth_client.cpp
+    api/curl_http_client.cpp
+    api/spotify_api.cpp
 )
 
 target_include_directories(sppoti_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
@@ -23,4 +30,7 @@ target_link_libraries(sppoti_core PRIVATE
     PkgConfig::PNG
     PkgConfig::JPEG
     PkgConfig::CRYPTO
+    PkgConfig::SECRET
+    PkgConfig::CURL
+    PkgConfig::NLOHMANN_JSON
 )
