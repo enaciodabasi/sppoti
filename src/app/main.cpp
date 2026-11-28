@@ -6,15 +6,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <QApplication>
 #include <QDesktopServices>
-#include <QGuiApplication>
 #include <QMetaObject>
 #include <QPixmapCache>
 #include <QProcess>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickWindow>
-#include <QSGRendererInterface>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -28,10 +24,12 @@
 #include <string_view>
 #include <thread>
 
-#include "app/models/art_image_provider.hpp"
+#include "app/models/art_image_loader.hpp"
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/platform/mpris_adapter.hpp"
+#include "app/ui/main_window.hpp"
+#include "app/ui/theme.hpp"
 #include "core/api/http_client.hpp"
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
@@ -95,15 +93,22 @@ int main(int argc, char* argv[]) {
 #ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 2);
 #endif
-    const char* env_gpu = std::getenv("SPPOTI_GPU");
-    const char* env_qt_backend = std::getenv("QT_QUICK_BACKEND");
-    if ((!env_gpu || std::string_view(env_gpu) != "1") && (!env_qt_backend || !*env_qt_backend)) {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    // Prefer X11/XWayland (xcb) when DISPLAY is available: gives native server-side window
+    // decorations on GNOME and avoids Qt6 Wayland's EGL/Mesa/LLVM (~60 MB) overhead.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsEmpty("DISPLAY")) {
+        qputenv("QT_QPA_PLATFORM", "xcb");
+    }
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME")) {
+        qputenv("QT_QPA_PLATFORMTHEME", "generic");
+    }
+    if (qEnvironmentVariableIsEmpty("QT_WAYLAND_DECORATION")) {
+        qputenv("QT_WAYLAND_DECORATION", "bradient");
     }
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Sppoti"));
     app.setOrganizationName(QStringLiteral("sppoti"));
+    sppoti::app::theme::applyDarkTheme(app);
     QThreadPool::globalInstance()->setMaxThreadCount(2);
     QPixmapCache::setCacheLimit(4096);
 
@@ -214,42 +219,17 @@ int main(int argc, char* argv[]) {
     sppoti::app::PlayerBridge player_bridge(app_service);
     sppoti::app::LibraryBridge library_bridge(app_service);
     sppoti::app::MprisAdapter mpris_adapter(app_service);
+    sppoti::app::ArtImageLoader art_loader(app_service->image_cache());
 
-    QQmlApplicationEngine engine;
-#ifdef SPPOTI_QML_IMPORT_DIR
-    engine.addImportPath(QStringLiteral(SPPOTI_QML_IMPORT_DIR));
-#endif
-    engine.addImageProvider(QStringLiteral("art"),
-                            new sppoti::app::ArtImageProvider(app_service->image_cache()));
-    engine.rootContext()->setContextProperty(QStringLiteral("player"), &player_bridge);
-    engine.rootContext()->setContextProperty(QStringLiteral("playerBridge"), &player_bridge);
-    engine.rootContext()->setContextProperty(QStringLiteral("library"), &library_bridge);
-    engine.rootContext()->setContextProperty(QStringLiteral("libraryBridge"), &library_bridge);
+    sppoti::app::MainWindow window(&player_bridge, &library_bridge, &art_loader);
+    window.show();
 
-    const QUrl qrc_url(QStringLiteral("qrc:/qt/qml/sppoti/qml/Main.qml"));
-    engine.load(qrc_url);
-    if (engine.rootObjects().isEmpty()) {
-        const QUrl fallback_url = QUrl::fromLocalFile(QStringLiteral("src/app/qml/Main.qml"));
-        engine.load(fallback_url);
-    }
-    if (engine.rootObjects().isEmpty()) {
-        return -1;
-    }
-
-    QTimer gc_timer;
-    gc_timer.setInterval(30000);
-    QObject::connect(&gc_timer, &QTimer::timeout, &app, [&engine]() {
-        engine.collectGarbage();
 #ifdef __GLIBC__
-        malloc_trim(0);
-#endif
-    });
-    gc_timer.start();
-#ifdef __GLIBC__
-    QTimer::singleShot(3000, &app, [&engine]() {
-        engine.collectGarbage();
-        malloc_trim(0);
-    });
+    QTimer trim_timer;
+    trim_timer.setInterval(30000);
+    QObject::connect(&trim_timer, &QTimer::timeout, &app, []() { malloc_trim(0); });
+    trim_timer.start();
+    QTimer::singleShot(3000, &app, []() { malloc_trim(0); });
 #endif
 
     return app.exec();

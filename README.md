@@ -1,6 +1,6 @@
 # Sppoti
 
-Lightweight native Linux Spotify client built with C++23, Qt 6 Quick (QML), PipeWire, MPRIS2 D-Bus, SQLite FTS5 caching, and swappable **Spotify Soloist** / **`librespot`** playback backends.
+Lightweight native Linux Spotify client built with C++23, Qt 6 Widgets, PipeWire, MPRIS2 D-Bus, SQLite FTS5 caching, and swappable **Spotify Soloist** / **`librespot`** playback backends.
 
 > **Disclaimer**: Sppoti is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Spotify AB.
 
@@ -9,7 +9,7 @@ For a full technical breakdown with diagrams, see [docs/architecture.md](docs/ar
 ## Prerequisites
 
 - **Build tools**: C++23 compiler (GCC/Clang), CMake ≥ 3.24, Ninja, `pkg-config`, Rust (`cargo`)
-- **Libraries**: Qt 6 (`Core`, `Gui`, `Qml`, `Quick`, `QuickControls2`, `DBus`, `QmlWorkerScript`), `libpipewire-0.3`, `sqlite3`, `libpng`, `libjpeg`, `openssl`, `libsecret-1`, `libcurl`, `nlohmann_json`
+- **Libraries**: Qt 6 (`Core`, `Gui`, `Widgets`, `DBus`), `libpipewire-0.3`, `sqlite3`, `libpng`, `libjpeg`, `openssl`, `libsecret-1`, `libcurl`, `nlohmann_json`
 - **Runtime**: Spotify Premium account, PipeWire, a Secret Service keyring (e.g. GNOME Keyring / KWallet), optionally [Spotify Soloist](https://developer.spotify.com/) (`soloist` binary) for official lossless playback, and optionally a session D-Bus for MPRIS2
 
 ## Build & Run
