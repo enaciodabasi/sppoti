@@ -1,6 +1,6 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test DBus)
 
 set(SPPOTI_CORE_TESTS
     types_test
@@ -44,25 +44,23 @@ endif()
 target_compile_options(models_test PRIVATE -Wall -Wextra)
 gtest_discover_tests(models_test)
 
-add_executable(qml_smoke_test
-    app/qml_smoke_test.cpp
+add_executable(widgets_smoke_test
+    app/widgets_smoke_test.cpp
 )
-set_target_properties(qml_smoke_test PROPERTIES AUTOMOC ON)
-target_include_directories(qml_smoke_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
-target_compile_definitions(qml_smoke_test PRIVATE SPPOTI_QML_IMPORT_DIR="${CMAKE_BINARY_DIR}/qml_imports")
-target_link_libraries(qml_smoke_test PRIVATE
+set_target_properties(widgets_smoke_test PROPERTIES AUTOMOC ON)
+target_include_directories(widgets_smoke_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(widgets_smoke_test PRIVATE
+    sppoti_ui
     sppoti_models
+    Qt6::Widgets
     Qt6::Test
-    Qt6::Qml
-    Qt6::Quick
     GTest::gtest
 )
 if(SPPOTI_ENABLE_LIBRESPOT)
-    target_link_libraries(qml_smoke_test PRIVATE sp_bridge)
+    target_link_libraries(widgets_smoke_test PRIVATE sp_bridge)
 endif()
-add_dependencies(qml_smoke_test workerscriptplugin)
-target_compile_options(qml_smoke_test PRIVATE -Wall -Wextra)
-gtest_discover_tests(qml_smoke_test)
+target_compile_options(widgets_smoke_test PRIVATE -Wall -Wextra)
+gtest_discover_tests(widgets_smoke_test)
 
 add_executable(mpris_adapter_test
     app/mpris_adapter_test.cpp

@@ -35,7 +35,7 @@ public:
 
     ImageCache(std::filesystem::path cache_dir, FetchFn fetch_fn,
                size_t max_disk_bytes = 256ull * 1024 * 1024,
-               size_t max_mem_bytes = 8ull * 1024 * 1024, size_t worker_count = 2);
+               size_t max_mem_bytes = 2ull * 1024 * 1024, size_t worker_count = 2);
     ~ImageCache();
     ImageCache(const ImageCache&) = delete;
     ImageCache& operator=(const ImageCache&) = delete;

@@ -1,6 +1,6 @@
 # Sppoti Architecture
 
-Sppoti is a native Linux Spotify desktop client designed for low memory footprint, responsive 60 fps UI, and clean separation between a **Qt-free C++23 core**, a **Qt 6 Quick (QML) presentation & platform layer**, and **swappable playback backends** (Spotify Soloist or an in-process Rust `librespot` FFI bridge).
+Sppoti is a native Linux Spotify desktop client designed for low memory footprint, responsive 60 fps UI, and clean separation between a **Qt-free C++23 core**, a **Qt 6 Widgets presentation & platform layer**, and **swappable playback backends** (Spotify Soloist or an in-process Rust `librespot` FFI bridge).
 
 ---
 
@@ -9,10 +9,10 @@ Sppoti is a native Linux Spotify desktop client designed for low memory footprin
 ```mermaid
 flowchart TD
     subgraph UI["Qt 6 Presentation & Platform Layer (src/app/)"]
-        QML["QML Views\nMain, Sidebar, TrackTableView,\nSearchView, NowPlayingBar,\nQueueDrawer, LoginOverlay, ErrorBanner"]
+        WIDGETS["Qt 6 Widgets Views\nMainWindow, Sidebar, TrackTableView,\nSearchView, NowPlayingBar,\nQueueDrawer, LoginOverlay, ErrorBanner"]
         PB["PlayerBridge\n(QObject properties & commands)"]
         LB["LibraryBridge\n(Playlists, TrackListModel, QueueListModel)"]
-        ART["ArtImageProvider\n(image://art/...)"]
+        ART["ArtImageLoader\n(Async QThreadPool + QPixmapCache)"]
         MPRIS["MprisAdapter\n(org.mpris.MediaPlayer2.sppoti)"]
     end
 
@@ -37,9 +37,9 @@ flowchart TD
         PW["PipeWireOutput\n(libpipewire-0.3 RT Callback)"]
     end
 
-    QML <--> PB
-    QML <--> LB
-    QML --> ART
+    WIDGETS <--> PB
+    WIDGETS <--> LB
+    WIDGETS --> ART
     MPRIS <--> SVC
     PB <--> SVC
     LB <--> SVC
@@ -83,9 +83,9 @@ flowchart TD
 | `src/core/cache/` | SQLite WAL + FTS5 library DB, album art cache, accent extraction | `library_db.{hpp,cpp}`, `image_cache.{hpp,cpp}`, `accent_color.{hpp,cpp}` |
 | `src/core/playback/` | Queue, shuffle, repeat, and track transition state machine | `playback_controller.{hpp,cpp}` |
 | `src/core/audio/` | Swappable playback backends, PipeWire output, lock-free ring buffer | `playback_backend.hpp`, `soloist_backend.{hpp,cpp}`, `audio_engine.{hpp,cpp}`, `librespot_source.{hpp,cpp}`, `pipewire_output.cpp`, `ring_buffer.hpp` |
-| `src/app/models/` | Qt Quick bridges, list models, and `image://art/` provider | `player_bridge.{hpp,cpp}`, `library_bridge.{hpp,cpp}`, `track_list_model.{hpp,cpp}`, `queue_list_model.{hpp,cpp}`, `art_image_provider.{hpp,cpp}` |
+| `src/app/models/` | Qt bridges, list models, and async `ArtImageLoader` | `player_bridge.{hpp,cpp}`, `library_bridge.{hpp,cpp}`, `track_list_model.{hpp,cpp}`, `queue_list_model.{hpp,cpp}`, `art_image_loader.{hpp,cpp}` |
 | `src/app/platform/` | Linux session D-Bus MPRIS2 adapter | `mpris_adapter.{hpp,cpp}` |
-| `src/app/qml/` | Dark three-pane Qt Quick desktop UI | `Main.qml`, `Sidebar.qml`, `TrackTableView.qml`, `SearchView.qml`, `NowPlayingBar.qml`, `QueueDrawer.qml`, `LoginOverlay.qml`, `ErrorBanner.qml`, `Theme.qml` |
+| `src/app/ui/` | Dark three-pane Qt 6 Widgets desktop UI | `main_window.{hpp,cpp}`, `sidebar.{hpp,cpp}`, `track_table_view.{hpp,cpp}`, `search_view.{hpp,cpp}`, `now_playing_bar.{hpp,cpp}`, `queue_drawer.{hpp,cpp}`, `login_overlay.{hpp,cpp}`, `error_banner.{hpp,cpp}`, `track_item_delegate.{hpp,cpp}`, `scrub_slider.{hpp,cpp}`, `icons.{hpp,cpp}`, `theme.{hpp,cpp}` |
 | `crates/sp_bridge/` | Rust `librespot` 0.8 FFI bridge & PCM callback sink | `src/lib.rs`, `src/sink.rs`, `include/sp_bridge.h` |
 
 ---

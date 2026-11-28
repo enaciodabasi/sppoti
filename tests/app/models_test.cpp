@@ -6,9 +6,8 @@
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QImage>
-#include <QQuickAsyncImageProvider>
-#include <QQuickImageResponse>
-#include <QQuickTextureFactory>
+#include <QPixmap>
+#include <QPixmapCache>
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
@@ -21,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#include "app/models/art_image_provider.hpp"
+#include "app/models/art_image_loader.hpp"
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/models/queue_list_model.hpp"
@@ -108,11 +107,12 @@ std::vector<uint8_t> make_test_png(const QColor& color, int width = 16, int heig
 }  // namespace
 
 // -----------------------------------------------------------------------------
-// AC1 (R9): ArtImageProvider async fetching and decoding without blocking GUI thread
+// AC1 (R9): ArtImageLoader async fetching and decoding without blocking GUI thread
 // -----------------------------------------------------------------------------
 
-TEST(ModelsTest, AC1_ArtImageProvider_FetchesAndDecodesArtworkAsynchronously) {
-    const fs::path cache_dir = fs::temp_directory_path() / "sppoti_test_art_provider";
+TEST(ModelsTest, AC1_ArtImageLoader_FetchesAndDecodesArtworkAsynchronously) {
+    QPixmapCache::clear();
+    const fs::path cache_dir = fs::temp_directory_path() / "sppoti_test_art_loader";
     fs::remove_all(cache_dir);
     fs::create_directories(cache_dir);
 
@@ -122,33 +122,26 @@ TEST(ModelsTest, AC1_ArtImageProvider_FetchesAndDecodesArtworkAsynchronously) {
         -> std::expected<std::vector<uint8_t>, sppoti::core::AppError> { return png_bytes; };
 
     auto image_cache = std::make_shared<sppoti::core::ImageCache>(cache_dir, fetch_fn);
-    ArtImageProvider provider(image_cache);
+    ArtImageLoader loader(image_cache);
 
-    QQuickImageResponse* response = provider.requestImageResponse("test_art_key", QSize(32, 32));
-    ASSERT_NE(response, nullptr);
+    QSignalSpy loadedSpy(&loader, &ArtImageLoader::imageLoaded);
+    loader.requestImage(QStringLiteral("test_art_key"), QSize(32, 32));
 
-    QSignalSpy finishedSpy(response, &QQuickImageResponse::finished);
-
-    const bool finished = finishedSpy.wait(3000);
+    const bool finished = loadedSpy.wait(3000);
     EXPECT_TRUE(finished);
-    EXPECT_EQ(finishedSpy.count(), 1);
+    ASSERT_EQ(loadedSpy.count(), 1);
 
-    std::unique_ptr<QQuickTextureFactory> textureFactory(response->textureFactory());
-    EXPECT_NE(textureFactory, nullptr);
-    if (textureFactory) {
-        const QImage decoded = textureFactory->image();
-        EXPECT_FALSE(decoded.isNull());
-        EXPECT_EQ(decoded.size(), QSize(32, 32));
-    }
-
-    response->deleteLater();
-    QCoreApplication::processEvents();
+    const QPixmap decoded = loadedSpy.at(0).at(2).value<QPixmap>();
+    EXPECT_FALSE(decoded.isNull());
+    EXPECT_EQ(decoded.size(), QSize(32, 32));
+    EXPECT_FALSE(loader.cachedPixmap(QStringLiteral("test_art_key"), QSize(32, 32)).isNull());
 
     std::error_code ec;
     fs::remove_all(cache_dir, ec);
 }
 
-TEST(ModelsTest, AC1_ArtImageProvider_ErrorHandlingDoesNotCrashOrBlock) {
+TEST(ModelsTest, AC1_ArtImageLoader_ErrorHandlingDoesNotCrashOrBlock) {
+    QPixmapCache::clear();
     const fs::path cache_dir = fs::temp_directory_path() / "sppoti_test_art_err";
     fs::remove_all(cache_dir);
     fs::create_directories(cache_dir);
@@ -159,18 +152,14 @@ TEST(ModelsTest, AC1_ArtImageProvider_ErrorHandlingDoesNotCrashOrBlock) {
     };
 
     auto image_cache = std::make_shared<sppoti::core::ImageCache>(cache_dir, fetch_err);
-    ArtImageProvider provider(image_cache);
+    ArtImageLoader loader(image_cache);
 
-    QQuickImageResponse* response = provider.requestImageResponse("invalid_key", QSize(32, 32));
-    ASSERT_NE(response, nullptr);
+    QSignalSpy failedSpy(&loader, &ArtImageLoader::imageFailed);
+    loader.requestImage(QStringLiteral("invalid_key"), QSize(32, 32));
 
-    QSignalSpy finishedSpy(response, &QQuickImageResponse::finished);
-    const bool finished = finishedSpy.wait(2000);
+    const bool finished = failedSpy.wait(2000);
     EXPECT_TRUE(finished);
-    EXPECT_EQ(finishedSpy.count(), 1);
-
-    response->deleteLater();
-    QCoreApplication::processEvents();
+    EXPECT_EQ(failedSpy.count(), 1);
 
     std::error_code ec;
     fs::remove_all(cache_dir, ec);
