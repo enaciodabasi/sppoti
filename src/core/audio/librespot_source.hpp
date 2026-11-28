@@ -27,6 +27,7 @@ public:
     void seek_ms(uint32_t pos_ms) override;
     void stop() override;
     bool connect_oauth(std::string_view access_token);
+    bool connect_streaming();
 
 private:
     static void on_pcm_bridge(const float* frames, size_t count, void* ud);

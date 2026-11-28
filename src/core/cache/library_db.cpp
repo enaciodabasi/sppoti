@@ -1,5 +1,7 @@
 #include "core/cache/library_db.hpp"
 
+#include <unordered_set>
+
 #include <sqlite3.h>
 
 #include <cctype>
@@ -203,6 +205,44 @@ Res<void> LibraryDb::replace_playlist_tracks(std::string_view pid, std::span<con
 Res<void> LibraryDb::clear_playlists() {
     std::lock_guard l(mutex_);
     return in_tx(db_, [&] { return exec_sql(db_, "DELETE FROM playlists;"); });
+}
+Res<void> LibraryDb::sync_playlists(std::span<const Playlist> playlists) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&]() -> Res<void> {
+        std::unordered_set<std::string_view> keep;
+        keep.reserve(playlists.size());
+        for (const auto& p : playlists) keep.insert(p.id);
+
+        std::vector<std::string> to_delete;
+        if (auto q = prep_bind(db_, "SELECT id FROM playlists;"); q) {
+            while (sqlite3_step(q->get()) == SQLITE_ROW) {
+                std::string existing = col(q->get(), 0);
+                if (!keep.contains(existing)) to_delete.push_back(std::move(existing));
+            }
+        }
+        if (!to_delete.empty()) {
+            auto del = prep_bind(db_, "DELETE FROM playlists WHERE id=?;");
+            if (!del) return std::unexpected(del.error());
+            for (const auto& id : to_delete) {
+                if (auto r = step(db_, del->get(), id); !r) return r;
+            }
+        }
+        auto s = prep_bind(
+            db_,
+            "INSERT INTO playlists(id,name,owner,art_url,snapshot_id,track_count,updated_at)"
+            "VALUES(?,?,?,?,?,?,0)ON CONFLICT(id)DO UPDATE SET name=excluded.name,"
+            "owner=excluded.owner,art_url=excluded.art_url,snapshot_id=excluded.snapshot_id,"
+            "track_count=excluded.track_count;");
+        if (!s) return std::unexpected(s.error());
+        for (const auto& p : playlists) {
+            if (auto r = step(db_, s->get(), p.id, p.name, p.owner, p.art_url, p.snapshot_id,
+                              p.track_count);
+                !r) {
+                return r;
+            }
+        }
+        return {};
+    });
 }
 Res<std::vector<Playlist>> LibraryDb::load_playlists() const {
     std::lock_guard l(mutex_);

@@ -27,6 +27,7 @@ typedef void (*SpEventCallback)(SpEventType type, int32_t code, uint32_t pos_ms,
 SpBridgeHandle* sp_bridge_create(const char* cache_dir, SpPcmCallback pcm_cb,
                                  SpEventCallback evt_cb, void* userdata);
 int32_t sp_bridge_connect_oauth(SpBridgeHandle* h, const char* access_token);
+int32_t sp_bridge_connect_streaming(SpBridgeHandle* h);
 int32_t sp_bridge_load_track(SpBridgeHandle* h, const char* track_uri, uint32_t start_pos_ms,
                              bool auto_play);
 int32_t sp_bridge_pause(SpBridgeHandle* h);

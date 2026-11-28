@@ -12,6 +12,7 @@ foreach(test_name IN ITEMS
     oauth_test
     spotify_api_test
     librespot_source_test
+    soloist_backend_test
     app_service_test
 )
     add_executable(${test_name} core/${test_name}.cpp)

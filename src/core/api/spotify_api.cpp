@@ -2,6 +2,7 @@
 
 #include <strings.h>
 
+#include <algorithm>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <thread>
@@ -69,7 +70,9 @@ Playlist parse_playlist(const nlohmann::json& pl_json) {
         std::string display_name = get_string(owner, "display_name");
         p.owner = !display_name.empty() ? display_name : get_string(owner, "id");
     }
-    if (pl_json.contains("tracks") && pl_json["tracks"].is_object()) {
+    if (pl_json.contains("items") && pl_json["items"].is_object()) {
+        p.track_count = get_uint32(pl_json["items"], "total");
+    } else if (pl_json.contains("tracks") && pl_json["tracks"].is_object()) {
         p.track_count = get_uint32(pl_json["tracks"], "total");
     }
     p.art_url = extract_image_url(pl_json);
@@ -206,7 +209,8 @@ std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest re
         } catch (...) {
         }
 
-        std::cerr << "[spotify_api] Request failed with HTTP " << res->status_code << '\n';
+        std::cerr << "[spotify_api] Request failed with HTTP " << res->status_code << " (" << req.url
+                  << "): " << err_msg << '\n';
         return std::unexpected(AppError{res->status_code, std::move(err_msg), false});
     }
 }
@@ -296,18 +300,40 @@ std::expected<std::vector<Playlist>, AppError> SpotifyApi::get_user_playlists(ui
 
 std::expected<std::vector<Track>, AppError> SpotifyApi::get_playlist_tracks(
     std::string_view playlist_id, uint32_t page_limit) {
-    return paginate<Track>("https://api.spotify.com/v1/playlists/" + url_encode(playlist_id) +
-                               "/tracks?limit=" + std::to_string(page_limit) + "&offset=0",
-                           [](const nlohmann::json& item, std::vector<Track>& out) {
-                               if (item.contains("track") && item["track"].is_object()) {
-                                   out.push_back(parse_track(item["track"]));
-                               }
-                           });
+    auto extract_item = [](const nlohmann::json& item, std::vector<Track>& out) {
+        if (item.contains("track") && item["track"].is_object()) {
+            out.push_back(parse_track(item["track"]));
+        } else if (item.contains("item") && item["item"].is_object()) {
+            out.push_back(parse_track(item["item"]));
+        }
+    };
+    const std::string encoded_id = url_encode(playlist_id);
+    const std::string query = "?limit=" + std::to_string(page_limit) + "&offset=0";
+    auto res = paginate<Track>("https://api.spotify.com/v1/playlists/" + encoded_id + "/items" +
+                                   query,
+                               extract_item);
+    if (!res && res.error().code == 404) {
+        res = paginate<Track>("https://api.spotify.com/v1/playlists/" + encoded_id + "/tracks" +
+                                  query,
+                              extract_item);
+    }
+    if (!res && res.error().code == 403) {
+        return std::unexpected(
+            AppError{403,
+                     "Spotify restricts reading tracks from third-party playlists in Development "
+                     "Mode (HTTP 403)",
+                     false});
+    }
+    return res;
 }
 
 std::expected<SearchResults, AppError> SpotifyApi::search(std::string_view query, uint32_t limit) {
+    if (query.find_first_not_of(" \t\r\n") == std::string_view::npos) {
+        return SearchResults{};
+    }
+    const uint32_t clamped_limit = std::clamp(limit, 1u, 10u);
     std::string url = "https://api.spotify.com/v1/search?q=" + url_encode(query) +
-                      "&type=track,album,artist,playlist&limit=" + std::to_string(limit);
+                      "&type=track,album,artist,playlist&limit=" + std::to_string(clamped_limit);
 
     HttpRequest req{"GET", url};
     auto res = send_with_retry(req);

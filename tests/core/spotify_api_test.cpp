@@ -221,7 +221,7 @@ TEST(SpotifyApiTest, AC2_PlaylistsMultiPagePagination) {
 // AC2: Paginate playlist tracks
 TEST(SpotifyApiTest, AC2_PlaylistTracksPagination) {
     auto http = std::make_shared<FakeHttpClient>([](const HttpRequest& req) {
-        EXPECT_NE(req.url.find("/v1/playlists/pl1/tracks"), std::string::npos);
+        EXPECT_NE(req.url.find("/v1/playlists/pl1/items"), std::string::npos);
         const std::string json = R"({
             "items": [
                 {

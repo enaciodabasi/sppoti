@@ -4,3 +4,8 @@ crates/sp_bridge/target/
 compile_commands.json
 .cache/
 CMakeUserPresets.json
+.env
+sppoti
+.agents
+.claude
+sp-soloist

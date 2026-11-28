@@ -12,33 +12,34 @@
 
 #include "core/audio/audio_output.hpp"
 #include "core/audio/pcm_source.hpp"
+#include "core/audio/playback_backend.hpp"
 #include "core/audio/ring_buffer.hpp"
 #include "core/types.hpp"
 
 namespace sppoti::core {
 
-class AudioEngine {
+class AudioEngine final : public IPlaybackBackend {
 public:
     AudioEngine(std::unique_ptr<IPcmSource> source, std::unique_ptr<IAudioOutput> output,
                 size_t ring_capacity_frames = 16384);
-    ~AudioEngine() { stop(); }
+    ~AudioEngine() override { stop(); }
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    bool play(std::string_view uri, uint32_t start_pos_ms = 0);
-    void pause() { paused_.store(true, std::memory_order_release), source_->pause(); }
-    void resume() { paused_.store(false, std::memory_order_release), source_->resume(); }
-    void stop();
-    void seek_ms(uint32_t pos_ms) { source_->seek_ms(pos_ms), request_flush(); }
-    void set_volume(float v) {
+    bool play(std::string_view uri, uint32_t start_pos_ms = 0) override;
+    void pause() override { paused_.store(true, std::memory_order_release), source_->pause(); }
+    void resume() override { paused_.store(false, std::memory_order_release), source_->resume(); }
+    void stop() override;
+    void seek_ms(uint32_t pos_ms) override { source_->seek_ms(pos_ms), request_flush(); }
+    void set_volume(float v) override {
         volume_.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_release);
     }
-    void set_muted(bool muted) { muted_.store(muted, std::memory_order_release); }
-    void set_on_track_ended(std::function<void()> cb) {
+    void set_muted(bool muted) override { muted_.store(muted, std::memory_order_release); }
+    void set_on_track_ended(std::function<void()> cb) override {
         std::lock_guard l(cb_mutex_);
         on_track_ended_ = std::move(cb);
     }
-    void set_on_error(std::function<void(const AppError&)> cb) {
+    void set_on_error(std::function<void(const AppError&)> cb) override {
         std::lock_guard l(cb_mutex_);
         on_error_ = std::move(cb);
     }

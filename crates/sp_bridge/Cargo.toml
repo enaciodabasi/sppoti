@@ -8,6 +8,7 @@ name = "sp_bridge"
 crate-type = ["staticlib"]
 
 [dependencies]
+env_logger = "0.11.12"
 libc = "0.2.191"
 librespot = { version = "0.8.0", default-features = false, features = ["native-tls"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }

@@ -24,7 +24,7 @@ public:
     std::expected<std::vector<Playlist>, AppError> get_user_playlists(uint32_t page_limit = 50);
     std::expected<std::vector<Track>, AppError> get_playlist_tracks(std::string_view playlist_id,
                                                                     uint32_t page_limit = 50);
-    std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 20);
+    std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 10);
 
     void set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn);
 

@@ -427,7 +427,7 @@ TEST_F(AppServiceTest, AC3_RefreshLibraryFetchesPersistsAndUpdatesSnapshot) {
 // tracks, persist to LibraryDb, and update StateSnapshot active_tracks.
 TEST_F(AppServiceTest, AC3_OpenPlaylistFetchesPersistsAndUpdatesActiveTracks) {
     auto rig = create_rig([&](const HttpRequest& req) -> std::expected<HttpResponse, AppError> {
-        if (req.url.find("/v1/playlists/pl_rock/tracks") != std::string::npos) {
+        if (req.url.find("/v1/playlists/pl_rock/items") != std::string::npos) {
             const std::string body = R"({
                 "items": [
                     {"track": {"id": "trk_rock_1", "uri": "spotify:track:trk_rock_1", "name": "Rock 1", "duration_ms": 210000, "artists": [{"name": "Rocker"}], "album": {"name": "Rock Album", "images": []}}},

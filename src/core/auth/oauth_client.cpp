@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -201,8 +202,14 @@ std::expected<std::string, AppError> OAuthClient::listen_for_code(
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
     if (bind(server.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        std::cerr << "[oauth] Failed to bind loopback socket on port " << loopback_port_ << '\n';
-        return std::unexpected(AppError{1003, "Failed to bind loopback socket", false});
+        const int err = errno;
+        std::cerr << "[oauth] Failed to bind loopback socket on port " << loopback_port_ << ": "
+                  << std::strerror(err) << '\n';
+        return std::unexpected(
+            AppError{1003,
+                     "Failed to bind loopback socket on port " + std::to_string(loopback_port_) +
+                         ": " + std::strerror(err),
+                     false});
     }
     if (listen(server.get(), 1) < 0) {
         std::cerr << "[oauth] Failed to listen on loopback socket\n";

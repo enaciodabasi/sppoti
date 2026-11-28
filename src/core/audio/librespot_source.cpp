@@ -33,8 +33,15 @@ void LibrespotPcmSource::emit_error(int32_t code, std::string msg, bool rec) {
 
 bool LibrespotPcmSource::connect_oauth(std::string_view access_token) {
     if (!handle_ || access_token.empty()) return false;
+    authenticated_.store(false, std::memory_order_release);
     std::string tok(access_token);
     return sp_bridge_connect_oauth(handle_, tok.c_str()) == 0;
+}
+
+bool LibrespotPcmSource::connect_streaming() {
+    if (!handle_) return false;
+    authenticated_.store(false, std::memory_order_release);
+    return sp_bridge_connect_streaming(handle_) == 0;
 }
 
 bool LibrespotPcmSource::open(std::string_view uri, uint32_t start_pos_ms) {
@@ -92,10 +99,11 @@ void LibrespotPcmSource::on_event_bridge(SpEventType type, int32_t code, uint32_
             end_cb = self->on_end_;
         }
         if (end_cb) end_cb();
-    } else if (type == SP_EVENT_ERROR || type == SP_EVENT_DISCONNECTED) {
+    } else if (type == SP_EVENT_DISCONNECTED) {
         self->authenticated_.store(false, std::memory_order_release);
-        const char* def = (type == SP_EVENT_ERROR) ? "Playback error" : "Session disconnected";
-        self->emit_error(code, msg ? msg : def);
+        self->emit_error(code, msg ? msg : "Session disconnected");
+    } else if (type == SP_EVENT_ERROR) {
+        self->emit_error(code, msg ? msg : "Playback error");
     }
 }
 

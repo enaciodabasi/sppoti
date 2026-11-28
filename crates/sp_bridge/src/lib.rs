@@ -13,6 +13,7 @@ use librespot::core::cache::Cache;
 use librespot::core::config::SessionConfig;
 use librespot::core::session::Session;
 use librespot::core::spotify_uri::SpotifyUri;
+use librespot::oauth::OAuthClientBuilder;
 use librespot::playback::config::PlayerConfig;
 use librespot::playback::mixer::NoOpVolume;
 use librespot::playback::player::{Player, PlayerEvent};
@@ -114,6 +115,10 @@ pub extern "C" fn sp_bridge_create(
     ud: *mut c_void,
 ) -> *mut SpBridgeHandle {
     std::panic::catch_unwind(|| {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("librespot=warn"),
+        )
+        .try_init();
         let dir_str = match unsafe { valid_cstr(dir) } {
             Some(s) => s,
             None => return std::ptr::null_mut(),
@@ -144,6 +149,72 @@ pub extern "C" fn sp_bridge_create(
     .unwrap_or(std::ptr::null_mut())
 }
 
+async fn run_session_loop(
+    session: Session,
+    creds: Credentials,
+    persist_creds: bool,
+    state: Arc<BridgeState>,
+    gate: SharedCallbackGate,
+) -> Result<(), String> {
+    session
+        .connect(creds, persist_creds)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    state.connected.store(true, Ordering::SeqCst);
+    *state.session.lock().unwrap() = Some(session.clone());
+    dispatch_event(&gate, SpEventType::SessionReady, 0, 0, None);
+
+    let player = Player::new(PlayerConfig::default(), session, Box::new(NoOpVolume), {
+        let gate_sink = Arc::clone(&gate);
+        move || Box::new(CallbackSink::new(gate_sink))
+    });
+    *state.player.lock().unwrap() = Some(player.clone());
+
+    let mut rx = player.get_player_event_channel();
+    while let Some(ev) = rx.recv().await {
+        let (t, c, p, m) = match ev {
+            PlayerEvent::Playing { position_ms, .. } => {
+                (SpEventType::TrackReady, 0, position_ms, None)
+            }
+            PlayerEvent::TrackChanged { .. } => (SpEventType::TrackReady, 0, 0, None),
+            PlayerEvent::EndOfTrack { .. } => (SpEventType::TrackEnded, 0, 0, None),
+            PlayerEvent::PositionCorrection { position_ms, .. }
+            | PlayerEvent::Seeked { position_ms, .. } => {
+                (SpEventType::PositionUpdate, 0, position_ms, None)
+            }
+            PlayerEvent::Unavailable { track_id, .. } => {
+                eprintln!("[sp_bridge] Track unavailable: {}", track_id);
+                (SpEventType::Error, -1, 0, Some("Track unavailable"))
+            }
+            PlayerEvent::SessionDisconnected { .. } => {
+                state.connected.store(false, Ordering::SeqCst);
+                dispatch_event(
+                    &gate,
+                    SpEventType::Disconnected,
+                    0,
+                    0,
+                    Some("Session disconnected"),
+                );
+                break;
+            }
+            _ => continue,
+        };
+        dispatch_event(&gate, t, c, p, m);
+    }
+    Ok(())
+}
+
+fn reset_session(handle: &SpBridgeHandle) {
+    if let Some(p) = handle.state.player.lock().unwrap().take() {
+        p.stop();
+    }
+    if let Some(s) = handle.state.session.lock().unwrap().take() {
+        s.shutdown();
+    }
+    handle.state.connected.store(false, Ordering::SeqCst);
+}
+
 #[no_mangle]
 pub extern "C" fn sp_bridge_connect_oauth(h: *mut SpBridgeHandle, tok: *const c_char) -> i32 {
     std::panic::catch_unwind(|| {
@@ -155,14 +226,7 @@ pub extern "C" fn sp_bridge_connect_oauth(h: *mut SpBridgeHandle, tok: *const c_
             _ => return ERR_ARG,
         };
         let handle = unsafe { &*h };
-
-        if let Some(p) = handle.state.player.lock().unwrap().take() {
-            p.stop();
-        }
-        if let Some(s) = handle.state.session.lock().unwrap().take() {
-            s.shutdown();
-        }
-        handle.state.connected.store(false, Ordering::SeqCst);
+        reset_session(handle);
 
         let (state, cache_dir) = (Arc::clone(&handle.state), handle.cache_dir.clone());
         let gate = Arc::clone(&handle.callbacks);
@@ -172,59 +236,96 @@ pub extern "C" fn sp_bridge_connect_oauth(h: *mut SpBridgeHandle, tok: *const c_
                 SessionConfig::default(),
                 Cache::new(Some(&cache_dir), None, None, None).ok(),
             );
-            match session
-                .connect(Credentials::with_access_token(token_str), false)
-                .await
+            if let Err(err) = run_session_loop(
+                session,
+                Credentials::with_access_token(token_str),
+                false,
+                state,
+                Arc::clone(&gate),
+            )
+            .await
             {
-                Ok(()) => {
-                    state.connected.store(true, Ordering::SeqCst);
-                    *state.session.lock().unwrap() = Some(session.clone());
-                    dispatch_event(&gate, SpEventType::SessionReady, 0, 0, None);
+                dispatch_event(&gate, SpEventType::Error, -1, 0, Some(&err));
+            }
+        });
+        0
+    })
+    .unwrap_or(ERR_ARG)
+}
 
-                    let player =
-                        Player::new(PlayerConfig::default(), session, Box::new(NoOpVolume), {
-                            let gate_sink = Arc::clone(&gate);
-                            move || Box::new(CallbackSink::new(gate_sink))
-                        });
-                    *state.player.lock().unwrap() = Some(player.clone());
+#[no_mangle]
+pub extern "C" fn sp_bridge_connect_streaming(h: *mut SpBridgeHandle) -> i32 {
+    std::panic::catch_unwind(|| {
+        if h.is_null() {
+            return ERR_ARG;
+        }
+        let handle = unsafe { &*h };
+        reset_session(handle);
 
-                    let mut rx = player.get_player_event_channel();
-                    while let Some(ev) = rx.recv().await {
-                        let (t, c, p, m) = match ev {
-                            PlayerEvent::Playing { position_ms, .. } => {
-                                (SpEventType::TrackReady, 0, position_ms, None)
-                            }
-                            PlayerEvent::TrackChanged { .. } => {
-                                (SpEventType::TrackReady, 0, 0, None)
-                            }
-                            PlayerEvent::EndOfTrack { .. } => (SpEventType::TrackEnded, 0, 0, None),
-                            PlayerEvent::PositionCorrection { position_ms, .. }
-                            | PlayerEvent::Seeked { position_ms, .. } => {
-                                (SpEventType::PositionUpdate, 0, position_ms, None)
-                            }
-                            PlayerEvent::Unavailable { .. } => {
-                                (SpEventType::Error, -1, 0, Some("Track unavailable"))
-                            }
-                            PlayerEvent::SessionDisconnected { .. } => {
-                                state.connected.store(false, Ordering::SeqCst);
-                                dispatch_event(
-                                    &gate,
-                                    SpEventType::Disconnected,
-                                    0,
-                                    0,
-                                    Some("Session disconnected"),
-                                );
-                                break;
-                            }
-                            _ => continue,
-                        };
-                        dispatch_event(&gate, t, c, p, m);
+        let (state, cache_dir) = (Arc::clone(&handle.state), handle.cache_dir.clone());
+        let gate = Arc::clone(&handle.callbacks);
+
+        handle.runtime.spawn(async move {
+            let config = SessionConfig::default();
+            let cache = Cache::new(Some(&cache_dir), None, None, None).ok();
+
+            if let Some(cached_creds) = cache.as_ref().and_then(|c| c.credentials()) {
+                let session = Session::new(config.clone(), cache.clone());
+                match run_session_loop(
+                    session,
+                    cached_creds,
+                    false,
+                    Arc::clone(&state),
+                    Arc::clone(&gate),
+                )
+                .await
+                {
+                    Ok(()) => return,
+                    Err(e) => {
+                        eprintln!(
+                            "[sp_bridge] Cached librespot credentials failed ({}), starting OAuth",
+                            e
+                        );
                     }
                 }
+            }
+
+            let oauth_client = match OAuthClientBuilder::new(
+                &config.client_id,
+                "http://127.0.0.1:8898/login",
+                vec!["streaming"],
+            )
+            .open_in_browser()
+            .build()
+            {
+                Ok(c) => c,
                 Err(e) => {
-                    let err = e.to_string();
-                    dispatch_event(&gate, SpEventType::Error, -1, 0, Some(&err));
+                    let msg = format!("Failed to initialize librespot OAuth: {}", e);
+                    dispatch_event(&gate, SpEventType::Error, -1, 0, Some(&msg));
+                    return;
                 }
+            };
+
+            let token = match oauth_client.get_access_token_async().await {
+                Ok(t) => t,
+                Err(e) => {
+                    let msg = format!("librespot OAuth failed: {}", e);
+                    dispatch_event(&gate, SpEventType::Error, -1, 0, Some(&msg));
+                    return;
+                }
+            };
+
+            let session = Session::new(config, cache);
+            if let Err(err) = run_session_loop(
+                session,
+                Credentials::with_access_token(token.access_token),
+                true,
+                state,
+                Arc::clone(&gate),
+            )
+            .await
+            {
+                dispatch_event(&gate, SpEventType::Error, -1, 0, Some(&err));
             }
         });
         0

@@ -11,7 +11,9 @@
 namespace sppoti::core {
 
 AppService::AppService(AppServiceDeps deps)
-    : db_path_(std::move(deps.db_path)), cache_dir_(std::move(deps.cache_dir)) {
+    : db_path_(std::move(deps.db_path)),
+      cache_dir_(std::move(deps.cache_dir)),
+      on_auth_url_(std::move(deps.on_auth_url)) {
     if (!db_path_.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(db_path_.parent_path(), ec);
@@ -42,17 +44,23 @@ AppService::AppService(AppServiceDeps deps)
     image_cache_ = std::make_shared<ImageCache>(
         cache_dir_.empty() ? "/tmp/sppoti_cache" : (cache_dir_ / "art"), std::move(fetch_img));
 
-    const std::string sp_cache =
-        cache_dir_.empty() ? "/tmp/sppoti_cache/sp_audio" : (cache_dir_ / "sp_audio").string();
-    auto pcm_source = deps.pcm_source ? std::move(deps.pcm_source)
-                                      : std::make_unique<LibrespotPcmSource>(sp_cache.c_str());
-    librespot_source_ = dynamic_cast<LibrespotPcmSource*>(pcm_source.get());
-    auto audio_output = deps.audio_output ? std::move(deps.audio_output) : make_pipewire_output();
-    audio_engine_ = std::make_unique<AudioEngine>(std::move(pcm_source), std::move(audio_output));
+    if (deps.playback_backend) {
+        playback_backend_ = std::move(deps.playback_backend);
+    } else {
+        const std::string sp_cache =
+            cache_dir_.empty() ? "/tmp/sppoti_cache/sp_audio" : (cache_dir_ / "sp_audio").string();
+        auto pcm_source = deps.pcm_source ? std::move(deps.pcm_source)
+                                          : std::make_unique<LibrespotPcmSource>(sp_cache.c_str());
+        librespot_source_ = dynamic_cast<LibrespotPcmSource*>(pcm_source.get());
+        auto audio_output =
+            deps.audio_output ? std::move(deps.audio_output) : make_pipewire_output();
+        playback_backend_ =
+            std::make_unique<AudioEngine>(std::move(pcm_source), std::move(audio_output));
+    }
 
-    audio_engine_->set_on_track_ended(
+    playback_backend_->set_on_track_ended(
         [this]() { handle_playback_transition([&] { playback_controller_.on_track_ended(); }); });
-    audio_engine_->set_on_error([this](const AppError& err) {
+    playback_backend_->set_on_error([this](const AppError& err) {
         {
             std::lock_guard lock(mutex_);
             snapshot_.playback.status = PlaybackStatus::Error;
@@ -67,14 +75,14 @@ AppService::AppService(AppServiceDeps deps)
                     pos = snapshot_.playback.position_ms;
                 }
             }
-            if (audio_engine_ && !uri.empty()) audio_engine_->play(uri, pos);
+            if (playback_backend_ && !uri.empty()) playback_backend_->play(uri, pos);
         });
     });
 
     auto tok_res = secret_store_->load_tokens();
     if (tok_res.has_value()) {
         snapshot_.authenticated = true;
-        if (librespot_source_) librespot_source_->connect_oauth(tok_res->access_token);
+        if (librespot_source_) librespot_source_->connect_streaming();
     }
 
     if (db_) {
@@ -106,7 +114,7 @@ AppService::~AppService() {
     for (auto& t : worker_threads_) {
         if (t.joinable()) t.join();
     }
-    if (audio_engine_) audio_engine_->stop();
+    if (playback_backend_) playback_backend_->stop();
 }
 
 uint64_t AppService::subscribe(Observer cb) {
@@ -170,13 +178,13 @@ void AppService::handle_playback_transition(Action&& act) {
             to_play = snapshot_.playback.current_track->uri;
         }
     }
-    if (audio_engine_) {
+    if (playback_backend_) {
         if (status == PlaybackStatus::Stopped) {
-            audio_engine_->stop();
+            playback_backend_->stop();
         } else if (!to_play.empty()) {
-            if (!audio_engine_->play(to_play, 0)) {
+            if (!playback_backend_->play(to_play, 0)) {
                 set_error(AppError{-1, "Failed to start audio playback", true}, [this, to_play]() {
-                    if (audio_engine_) audio_engine_->play(to_play, 0);
+                    if (playback_backend_) playback_backend_->play(to_play, 0);
                 });
             }
         }
@@ -210,8 +218,21 @@ void AppService::enqueue_task(std::function<void()> task) {
 void AppService::playTrack(std::string track_uri, std::vector<Track> context_tracks,
                            size_t start_index) {
     if (context_tracks.empty() && !track_uri.empty()) {
-        context_tracks.push_back(Track{.id = track_uri, .uri = track_uri});
-        start_index = 0;
+        std::lock_guard lock(mutex_);
+        auto find_in = [&](const std::vector<Track>& list) -> bool {
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (list[i].uri == track_uri) {
+                    context_tracks = list;
+                    start_index = i;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!find_in(snapshot_.active_tracks) && !find_in(snapshot_.search_results.tracks)) {
+            context_tracks.push_back(Track{.id = track_uri, .uri = track_uri, .title = track_uri});
+            start_index = 0;
+        }
     }
     handle_playback_transition(
         [&] { playback_controller_.play(std::move(context_tracks), start_index); });
@@ -225,9 +246,9 @@ void AppService::togglePlayPause() {
         update_playback_locked();
         status = snapshot_.playback.status;
     }
-    if (audio_engine_) {
-        if (status == PlaybackStatus::Playing) audio_engine_->resume();
-        if (status == PlaybackStatus::Paused) audio_engine_->pause();
+    if (playback_backend_) {
+        if (status == PlaybackStatus::Playing) playback_backend_->resume();
+        if (status == PlaybackStatus::Paused) playback_backend_->pause();
     }
     notify_observers();
 }
@@ -238,7 +259,7 @@ void AppService::seekMs(uint32_t pos_ms) {
         playback_controller_.seek_ms(pos_ms);
         update_playback_locked();
     }
-    if (audio_engine_) audio_engine_->seek_ms(pos_ms);
+    if (playback_backend_) playback_backend_->seek_ms(pos_ms);
     notify_observers();
 }
 
@@ -265,7 +286,7 @@ void AppService::setVolume(float linear_0_to_1) {
         volume_ = std::clamp(linear_0_to_1, 0.0f, 1.0f);
         snapshot_.playback.volume = volume_;
     }
-    if (audio_engine_) audio_engine_->set_volume(linear_0_to_1);
+    if (playback_backend_) playback_backend_->set_volume(linear_0_to_1);
     notify_observers();
 }
 
@@ -275,7 +296,7 @@ void AppService::setMuted(bool muted) {
         muted_ = muted;
         snapshot_.playback.muted = muted_;
     }
-    if (audio_engine_) audio_engine_->set_muted(muted);
+    if (playback_backend_) playback_backend_->set_muted(muted);
     notify_observers();
 }
 
@@ -320,20 +341,37 @@ std::vector<Track> AppService::filterLocalTracks(std::string_view query, size_t 
 }
 
 void AppService::openPlaylist(std::string playlist_id) {
+    std::string known_snapshot_id;
     {
         std::lock_guard lock(mutex_);
         active_playlist_id_ = playlist_id;
+        for (const auto& p : snapshot_.playlists) {
+            if (p.id == playlist_id) {
+                known_snapshot_id = p.snapshot_id;
+                break;
+            }
+        }
     }
+
+    bool cache_fresh = false;
     if (db_) {
         auto cached = db_->load_playlist_tracks(playlist_id);
         if (cached && !cached->empty()) {
             {
                 std::lock_guard lock(mutex_);
                 snapshot_.active_tracks = *cached;
+                snapshot_.error.reset();
             }
             notify_observers();
+            if (!known_snapshot_id.empty()) {
+                auto cached_snap = db_->get_meta("pl_snap:" + playlist_id);
+                if (cached_snap && *cached_snap && **cached_snap == known_snapshot_id) {
+                    cache_fresh = true;
+                }
+            }
         }
     }
+    if (cache_fresh) return;
 
     enqueue_task([this, pid = std::move(playlist_id)]() {
         if (!spotify_api_) return;
@@ -353,18 +391,34 @@ void AppService::openPlaylist(std::string playlist_id) {
             }
             db_->upsert_playlists(std::span(&pl, 1));
             db_->replace_playlist_tracks(pid, *res);
+            if (!pl.snapshot_id.empty()) {
+                db_->set_meta("pl_snap:" + pid, pl.snapshot_id);
+            }
         }
 
+        bool still_active = false;
         {
             std::lock_guard lock(mutex_);
-            snapshot_.active_tracks = std::move(*res);
-            snapshot_.error.reset();
+            if (active_playlist_id_ == pid) {
+                snapshot_.active_tracks = std::move(*res);
+                snapshot_.error.reset();
+                still_active = true;
+            }
         }
-        notify_observers();
+        if (still_active) notify_observers();
     });
 }
 
 void AppService::search(std::string query) {
+    const auto first = query.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        {
+            std::lock_guard lock(mutex_);
+            snapshot_.search_results = {};
+        }
+        notify_observers();
+        return;
+    }
     enqueue_task([this, q = std::move(query)]() {
         if (!spotify_api_) return;
         auto res = spotify_api_->search(q);
@@ -402,11 +456,45 @@ void AppService::refreshLibrary() {
 }
 
 void AppService::startLogin() {
+    bool expected = false;
+    if (!login_in_progress_.compare_exchange_strong(expected, true)) {
+        std::string pending_url;
+        {
+            std::lock_guard lock(mutex_);
+            pending_url = pending_auth_url_;
+        }
+        if (!pending_url.empty() && on_auth_url_) {
+            on_auth_url_(pending_url);
+        }
+        return;
+    }
+
     enqueue_task([this]() {
+        struct LoginGuard {
+            AppService* self;
+            ~LoginGuard() {
+                {
+                    std::lock_guard lock(self->mutex_);
+                    self->pending_auth_url_.clear();
+                }
+                self->login_in_progress_.store(false);
+            }
+        } guard{this};
+
         if (!oauth_) return;
-        auto res = oauth_->login();
+        auto on_url = [this](const std::string& url) {
+            {
+                std::lock_guard lock(mutex_);
+                pending_auth_url_ = url;
+            }
+            std::cerr << "[oauth] Open in browser to sign in: " << url << '\n';
+            if (on_auth_url_) {
+                on_auth_url_(url);
+            }
+        };
+        auto res = oauth_->login(std::chrono::milliseconds(180000), on_url);
         if (!res) return set_error(res.error(), [this]() { startLogin(); });
-        if (librespot_source_) librespot_source_->connect_oauth(res->access_token);
+        if (librespot_source_) librespot_source_->connect_streaming();
         {
             std::lock_guard lock(mutex_);
             snapshot_.authenticated = true;
@@ -432,7 +520,7 @@ void AppService::logout() {
         playback_controller_.clear_queue();
         update_playback_locked();
     }
-    if (audio_engine_) audio_engine_->stop();
+    if (playback_backend_) playback_backend_->stop();
     notify_observers();
 }
 
@@ -445,26 +533,39 @@ std::expected<void, AppError> AppService::do_sync_library() {
         snapshot_.user_display_name = *name_res;
     }
 
+    std::optional<AppError> first_error;
+
     auto pls_res = spotify_api_->get_user_playlists();
-    if (!pls_res) return std::unexpected(pls_res.error());
+    if (pls_res) {
+        if (db_) {
+            db_->sync_playlists(*pls_res);
+        }
+        {
+            std::lock_guard lock(mutex_);
+            snapshot_.playlists = std::move(*pls_res);
+        }
+        notify_observers();
+    } else {
+        first_error = pls_res.error();
+    }
 
     auto tracks_res = spotify_api_->get_liked_tracks();
-    if (!tracks_res) return std::unexpected(tracks_res.error());
-
-    if (db_) {
-        db_->clear_playlists();
-        db_->upsert_playlists(*pls_res);
-        db_->upsert_tracks(*tracks_res);
-    }
-
-    {
-        std::lock_guard lock(mutex_);
-        snapshot_.playlists = std::move(*pls_res);
-        if (active_playlist_id_.empty()) {
-            snapshot_.active_tracks = *tracks_res;
+    if (tracks_res) {
+        if (db_) {
+            db_->upsert_tracks(*tracks_res);
         }
+        {
+            std::lock_guard lock(mutex_);
+            if (active_playlist_id_.empty()) {
+                snapshot_.active_tracks = *tracks_res;
+            }
+        }
+        notify_observers();
+    } else if (!first_error) {
+        first_error = tracks_res.error();
     }
-    notify_observers();
+
+    if (first_error) return std::unexpected(*first_error);
     return {};
 }
 

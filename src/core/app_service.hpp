@@ -20,6 +20,7 @@
 #include "core/audio/audio_engine.hpp"
 #include "core/audio/audio_output.hpp"
 #include "core/audio/pcm_source.hpp"
+#include "core/audio/playback_backend.hpp"
 #include "core/auth/oauth_client.hpp"
 #include "core/auth/secret_store.hpp"
 #include "core/cache/image_cache.hpp"
@@ -38,6 +39,8 @@ struct AppServiceDeps {
     std::shared_ptr<ISecretStore> secret_store{};
     std::unique_ptr<IAudioOutput> audio_output{};
     std::unique_ptr<IPcmSource> pcm_source{};
+    std::unique_ptr<IPlaybackBackend> playback_backend{};
+    std::function<void(const std::string&)> on_auth_url{};
 };
 
 class AppService {
@@ -92,11 +95,14 @@ private:
     std::shared_ptr<ISecretStore> secret_store_;
     std::shared_ptr<OAuthClient> oauth_;
     std::unique_ptr<SpotifyApi> spotify_api_;
-    std::unique_ptr<AudioEngine> audio_engine_;
+    std::unique_ptr<IPlaybackBackend> playback_backend_;
     PlaybackController playback_controller_;
     std::optional<LibraryDb> db_;
     std::shared_ptr<ImageCache> image_cache_;
     LibrespotPcmSource* librespot_source_{nullptr};
+    std::function<void(const std::string&)> on_auth_url_{};
+    std::atomic<bool> login_in_progress_{false};
+    std::string pending_auth_url_{};
     std::string active_playlist_id_{};
 
     mutable std::mutex mutex_;

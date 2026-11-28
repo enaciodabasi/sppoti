@@ -1,10 +1,23 @@
+#include <QDesktopServices>
 #include <QGuiApplication>
+#include <QMetaObject>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QUrl>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
 
 #include "app/models/art_image_provider.hpp"
 #include "app/models/library_bridge.hpp"
@@ -14,9 +27,58 @@
 #include "core/app_service.hpp"
 #include "core/audio/audio_output.hpp"
 #include "core/audio/librespot_source.hpp"
+#include "core/audio/soloist_backend.hpp"
 #include "core/auth/secret_store.hpp"
 
 namespace fs = std::filesystem;
+
+namespace {
+
+std::string resolve_soloist_api_key() {
+    if (const char* env = std::getenv("SOLOIST_API_KEY"); env && *env) return env;
+    fs::path cfg;
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+        cfg = fs::path(xdg);
+    } else if (const char* home = std::getenv("HOME"); home && *home) {
+        cfg = fs::path(home) / ".config";
+    } else {
+        return {};
+    }
+    std::ifstream f(cfg / "sppoti" / "config.toml");
+    if (!f.is_open()) return {};
+    std::string line;
+    while (std::getline(f, line)) {
+        if (auto hash = line.find('#'); hash != std::string::npos) line.resize(hash);
+        auto pos = line.find("soloist_api_key");
+        if (pos == std::string::npos) continue;
+        if (std::string_view(line.data(), pos).find_first_not_of(" \t") != std::string_view::npos) {
+            continue;
+        }
+        auto eq = line.find('=', pos);
+        if (eq == std::string::npos) continue;
+        std::string v = line.substr(eq + 1);
+        auto first = v.find_first_not_of(" \t\r\n\"'");
+        auto last = v.find_last_not_of(" \t\r\n\"'");
+        if (first != std::string::npos && last >= first) {
+            return v.substr(first, last - first + 1);
+        }
+    }
+    return {};
+}
+
+bool tcp_port_open(const std::string& host, uint16_t port) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    const bool ok = (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) == 1) &&
+                    (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    ::close(fd);
+    return ok;
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
@@ -45,10 +107,79 @@ int main(int argc, char* argv[]) {
         .cache_dir = app_cache,
         .http_client = std::make_shared<sppoti::core::CurlHttpClient>(),
         .secret_store = std::make_shared<sppoti::core::LibsecretStore>(),
-        .audio_output = sppoti::core::make_pipewire_output(),
-        .pcm_source = std::make_unique<sppoti::core::LibrespotPcmSource>(
-            (app_cache / "librespot").string().c_str()),
+        .on_auth_url =
+            [&app](const std::string& url) {
+                const QUrl qurl(QString::fromStdString(url));
+                QMetaObject::invokeMethod(
+                    &app, [qurl]() { QDesktopServices::openUrl(qurl); }, Qt::QueuedConnection);
+            },
     };
+
+    const char* env_backend = std::getenv("SPPOTI_BACKEND");
+    const char* env_soloist_ws = std::getenv("SPPOTI_SOLOIST_WS");
+    const std::string soloist_api_key = resolve_soloist_api_key();
+    const bool force_librespot = (env_backend && std::string_view(env_backend) == "librespot");
+    const bool use_soloist =
+        !force_librespot && ((env_backend && std::string_view(env_backend) == "soloist") ||
+                             (env_soloist_ws && *env_soloist_ws) || !soloist_api_key.empty());
+
+    std::unique_ptr<QProcess> soloist_proc;
+    if (use_soloist) {
+        sppoti::core::SoloistConfig soloist_cfg;
+        if (env_soloist_ws && *env_soloist_ws) {
+            if (auto ep = sppoti::core::SoloistConfig::parse_endpoint(env_soloist_ws)) {
+                soloist_cfg.host = ep->first;
+                soloist_cfg.port = ep->second;
+            }
+        }
+        std::string target_host = soloist_cfg.host.empty() ? "127.0.0.1" : soloist_cfg.host;
+        uint16_t target_port = (soloist_cfg.port == 0) ? 9090 : soloist_cfg.port;
+        if (soloist_cfg.host.empty() && soloist_cfg.port == 0) {
+            if (auto disc = sppoti::core::SoloistConfig::discover_endpoint()) {
+                if (tcp_port_open(disc->first, disc->second)) {
+                    target_host = disc->first;
+                    target_port = disc->second;
+                }
+            }
+        }
+
+        if (!tcp_port_open(target_host, target_port) && !soloist_api_key.empty()) {
+            const char* env_bin = std::getenv("SPPOTI_SOLOIST_BIN");
+            const QString bin =
+                (env_bin && *env_bin) ? QString::fromUtf8(env_bin) : QStringLiteral("soloist");
+            const QString ws_arg =
+                QString::fromStdString(target_host + ":" + std::to_string(target_port));
+            soloist_proc = std::make_unique<QProcess>();
+            soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
+            soloist_proc->start(bin, {QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
+                                      QStringLiteral("--api-key"),
+                                      QString::fromStdString(soloist_api_key),
+                                      QStringLiteral("--ws"), ws_arg});
+            if (soloist_proc->waitForStarted(2000)) {
+                for (int i = 0; i < 60 && !tcp_port_open(target_host, target_port); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+                soloist_cfg.host = target_host;
+                soloist_cfg.port = target_port;
+                QObject::connect(&app, &QCoreApplication::aboutToQuit, [&soloist_proc]() {
+                    if (soloist_proc && soloist_proc->state() != QProcess::NotRunning) {
+                        soloist_proc->terminate();
+                        if (!soloist_proc->waitForFinished(2000)) soloist_proc->kill();
+                    }
+                });
+            } else {
+                std::cerr << "[soloist] Failed to auto-launch '" << bin.toStdString()
+                          << "': " << soloist_proc->errorString().toStdString() << '\n';
+                soloist_proc.reset();
+            }
+        }
+        deps.playback_backend =
+            std::make_unique<sppoti::core::SoloistPlaybackBackend>(std::move(soloist_cfg));
+    } else {
+        deps.audio_output = sppoti::core::make_pipewire_output();
+        deps.pcm_source = std::make_unique<sppoti::core::LibrespotPcmSource>(
+            (app_cache / "librespot").string().c_str());
+    }
 
     auto app_service = std::make_shared<sppoti::core::AppService>(std::move(deps));
     sppoti::app::PlayerBridge player_bridge(app_service);

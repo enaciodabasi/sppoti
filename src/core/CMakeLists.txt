@@ -12,6 +12,7 @@ add_library(sppoti_core STATIC
     audio/pipewire_output.cpp
     audio/audio_engine.cpp
     audio/librespot_source.cpp
+    audio/soloist_backend.cpp
     playback/playback_controller.cpp
     cache/library_db.cpp
     cache/accent_color.cpp

@@ -28,6 +28,7 @@ public:
     std::expected<std::optional<std::string>, AppError> get_meta(std::string_view key) const;
     std::expected<void, AppError> upsert_tracks(std::span<const Track> tracks);
     std::expected<void, AppError> upsert_playlists(std::span<const Playlist> playlists);
+    std::expected<void, AppError> sync_playlists(std::span<const Playlist> playlists);
     std::expected<void, AppError> clear_playlists();
     std::expected<void, AppError> replace_playlist_tracks(std::string_view pid,
                                                           std::span<const Track> tracks);
