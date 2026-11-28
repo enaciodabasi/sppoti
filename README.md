@@ -2,6 +2,8 @@
 
 Lightweight native Linux Spotify client built with C++23, Qt 6 Quick (QML), PipeWire, MPRIS2 D-Bus, SQLite FTS5 caching, and swappable **Spotify Soloist** / **`librespot`** playback backends.
 
+> **Disclaimer**: Sppoti is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Spotify AB.
+
 For a full technical breakdown with diagrams, see [docs/architecture.md](docs/architecture.md).
 
 ## Prerequisites
@@ -41,7 +43,7 @@ cmake --build build/release
 
 ## Playback Backends (`soloist` / `librespot`)
 
-- **Spotify Soloist (recommended)**: Official headless Linux playback daemon with PipeWire & lossless support. When `soloist_api_key` (or `SOLOIST_API_KEY`) is configured and `soloist` is on `PATH`, Sppoti auto-launches `soloist --ws 127.0.0.1:9090` on startup and shuts it down cleanly on exit. If `soloist` is already running, Sppoti attaches to it automatically (via `SPPOTI_SOLOIST_WS` or `~/.local/share/soloist/ws.{addr,port}`).
+- **Spotify Soloist (recommended)**: Official headless Linux playback daemon with PipeWire & lossless support. Download the `soloist` binary and generate a Soloist API key directly from the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) (Sppoti does not bundle or redistribute `soloist`). When `soloist_api_key` (or `SOLOIST_API_KEY`) is configured and `soloist` is on `PATH`, Sppoti auto-launches `soloist --ws 127.0.0.1:9090` on startup and shuts it down cleanly on exit. If `soloist` is already running, Sppoti attaches to it automatically (via `SPPOTI_SOLOIST_WS` or `~/.local/share/soloist/ws.{addr,port}`).
 - **`librespot` (built-in fallback)**: Used automatically when no Soloist config is set, or forced via `SPPOTI_BACKEND=librespot`.
 
 ### Environment Variables
