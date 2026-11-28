@@ -54,6 +54,15 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     queue_model_->setQueue(snap.queue);
     search_results_model_->setTracks(snap.search_results.tracks, cur_uri);
 
+    std::unordered_set<std::string> next_liked(snap.liked_track_ids.begin(),
+                                               snap.liked_track_ids.end());
+    if (liked_ids_ != next_liked) {
+        liked_ids_ = std::move(next_liked);
+        active_tracks_model_->setLikedIds(liked_ids_);
+        search_results_model_->setLikedIds(liked_ids_);
+        emit likedTracksChanged();
+    }
+
     if (last_playlists_ != snap.playlists) {
         last_playlists_ = snap.playlists;
         QVariantList list;

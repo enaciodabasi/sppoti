@@ -22,6 +22,7 @@
 #include "app/models/art_image_loader.hpp"
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
+#include "app/platform/single_instance.hpp"
 #include "app/ui/error_banner.hpp"
 #include "app/ui/login_overlay.hpp"
 #include "app/ui/main_window.hpp"
@@ -244,6 +245,29 @@ TEST_F(WidgetsSmokeTest, AC4_ModelsAndBridgesRegressionCheck) {
     EXPECT_NE(library_bridge_->activeTracksModel(), nullptr);
     EXPECT_NE(library_bridge_->queueModel(), nullptr);
     EXPECT_NE(library_bridge_->searchResultsModel(), nullptr);
+}
+
+TEST_F(WidgetsSmokeTest, AC5_SingleInstanceGuardAndRoundedPixmapCache) {
+    const std::string sock_name =
+        "sppoti_test_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    SingleInstanceGuard primary(sock_name);
+    EXPECT_FALSE(primary.tryActivateExisting());
+    ASSERT_TRUE(primary.startListening());
+
+    bool activated = false;
+    QObject::connect(&primary, &SingleInstanceGuard::activateRequested,
+                     [&activated]() { activated = true; });
+
+    SingleInstanceGuard secondary(sock_name);
+    EXPECT_TRUE(secondary.tryActivateExisting());
+    processEvents(50);
+    EXPECT_TRUE(activated);
+
+    const QPixmap rounded =
+        art_loader_->cachedRoundedPixmap(QString{}, QSize(38, 38), 4, QColor(0x24, 0x24, 0x24));
+    EXPECT_FALSE(rounded.isNull());
+    EXPECT_EQ(rounded.size(), QSize(38, 38));
 }
 
 }  // namespace sppoti::app::test

@@ -23,6 +23,8 @@ QVariant TrackListModel::data(const QModelIndex& index, int role) const {
             return QString::fromStdString(t.art_url);
         case IsPlayingRole:
             return !playing_uri_.empty() && t.uri == playing_uri_;
+        case IsLikedRole:
+            return !t.id.empty() && liked_ids_.contains(t.id);
         default:
             return {};
     }
@@ -32,7 +34,8 @@ QHash<int, QByteArray> TrackListModel::roleNames() const {
     return {{TrackIdRole, "trackId"}, {UriRole, "uri"},
             {TitleRole, "title"},     {ArtistRole, "artist"},
             {AlbumRole, "album"},     {DurationMsRole, "durationMs"},
-            {ArtUrlRole, "artUrl"},   {IsPlayingRole, "isPlaying"}};
+            {ArtUrlRole, "artUrl"},   {IsPlayingRole, "isPlaying"},
+            {IsLikedRole, "isLiked"}};
 }
 
 void TrackListModel::setTracks(std::vector<sppoti::core::Track> tracks,
@@ -55,6 +58,15 @@ void TrackListModel::setTracks(std::vector<sppoti::core::Track> tracks,
     tracks_ = std::move(tracks);
     playing_uri_ = playing_uri;
     endResetModel();
+}
+
+void TrackListModel::setLikedIds(const std::unordered_set<std::string>& liked_ids) {
+    if (liked_ids_ == liked_ids) return;
+    liked_ids_ = liked_ids;
+    if (!tracks_.empty()) {
+        emit dataChanged(index(0, 0), index(static_cast<int>(tracks_.size()) - 1, 0),
+                         {IsLikedRole});
+    }
 }
 
 }  // namespace sppoti::app

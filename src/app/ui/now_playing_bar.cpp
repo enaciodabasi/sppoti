@@ -26,8 +26,9 @@ QPushButton* makeIconButton(int size, QWidget* parent) {
 
 }  // namespace
 
-NowPlayingBar::NowPlayingBar(PlayerBridge* player, ArtImageLoader* art_loader, QWidget* parent)
-    : QWidget(parent), player_(player), art_loader_(art_loader) {
+NowPlayingBar::NowPlayingBar(PlayerBridge* player, LibraryBridge* library,
+                             ArtImageLoader* art_loader, QWidget* parent)
+    : QWidget(parent), player_(player), library_(library), art_loader_(art_loader) {
     setObjectName(QStringLiteral("nowPlayingBar"));
     setFixedHeight(theme::kNowPlayingHeight);
 
@@ -74,6 +75,17 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, ArtImageLoader* art_loader, Q
     textCol->addWidget(artist_label_);
     textCol->addStretch();
     leftLayout->addLayout(textCol, 1);
+
+    like_btn_ = makeIconButton(28, leftWidget);
+    like_btn_->setObjectName(QStringLiteral("likeButton"));
+    like_btn_->setText(QStringLiteral("♡"));
+    like_btn_->hide();
+    connect(like_btn_, &QPushButton::clicked, this, [this]() {
+        if (library_ && !current_track_id_.isEmpty()) {
+            library_->toggleLikeTrack(current_track_id_);
+        }
+    });
+    leftLayout->addWidget(like_btn_);
 
     rootLayout->addWidget(leftWidget, 28);
 
@@ -228,6 +240,11 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, ArtImageLoader* art_loader, Q
         });
     }
 
+    if (library_) {
+        connect(library_, &LibraryBridge::likedTracksChanged, this,
+                &NowPlayingBar::updateLikeButton);
+    }
+
     updateTrackInfo();
     updatePlaybackControls();
     updateProgress();
@@ -243,12 +260,15 @@ void NowPlayingBar::animateAccentTo(const QColor& target) {
 
 void NowPlayingBar::updateTrackInfo() {
     const QVariantMap tr = player_ ? player_->currentTrack() : QVariantMap{};
+    const QString id = tr.value(QStringLiteral("id")).toString();
     const QString title = tr.value(QStringLiteral("title")).toString();
     const QString artist = tr.value(QStringLiteral("artist")).toString();
     const QString artUrl = tr.value(QStringLiteral("artUrl")).toString();
 
+    current_track_id_ = id;
     title_label_->setText(title.isEmpty() ? QStringLiteral("No track playing") : title);
     artist_label_->setText(artist);
+    updateLikeButton();
 
     if (artUrl != current_art_url_) {
         current_art_url_ = artUrl;
@@ -268,6 +288,25 @@ void NowPlayingBar::updateTrackInfo() {
         }
     }
     updateProgress();
+}
+
+void NowPlayingBar::updateLikeButton() {
+    if (!like_btn_) return;
+    if (current_track_id_.isEmpty()) {
+        like_btn_->hide();
+        return;
+    }
+    like_btn_->show();
+    const bool liked = library_ && library_->isTrackLiked(current_track_id_);
+    like_btn_->setText(liked ? QStringLiteral("♥") : QStringLiteral("♡"));
+    like_btn_->setToolTip(liked ? QStringLiteral("Remove from Liked Songs")
+                                : QStringLiteral("Save to Liked Songs"));
+    like_btn_->setStyleSheet(
+        QStringLiteral("QPushButton { background: transparent; border: none; "
+                       "border-radius: 14px; font-size: 16px; color: %1; }"
+                       "QPushButton:hover { background: #282828; color: %2; }")
+            .arg(liked ? QStringLiteral("#1DB954") : QStringLiteral("#B3B3B3"),
+                 liked ? QStringLiteral("#1ED760") : QStringLiteral("#FFFFFF")));
 }
 
 void NowPlayingBar::updatePlaybackControls() {

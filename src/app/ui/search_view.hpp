@@ -21,6 +21,7 @@ public:
                         QWidget* parent = nullptr);
 
     void focusSearch();
+    void searchFor(const QString& query);
 
 signals:
     void albumOpened(const QVariantMap& albumData);

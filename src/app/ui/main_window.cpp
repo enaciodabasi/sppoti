@@ -5,7 +5,9 @@
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QPainter>
+#include <QSettings>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -57,6 +59,7 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
     : QWidget(parent), player_(player), library_(library), art_loader_(art_loader) {
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("Sppoti"));
+    setWindowIcon(icons::makeIcon(icons::Glyph::BrandLogo, QSize(64, 64), theme::kAccent));
     setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
                    Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     resize(1200, 800);
@@ -124,7 +127,7 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
 
     outerLayout->addLayout(bodyRow, 1);
 
-    now_playing_bar_ = new NowPlayingBar(player_, art_loader_, this);
+    now_playing_bar_ = new NowPlayingBar(player_, library_, art_loader_, this);
     outerLayout->addWidget(now_playing_bar_);
 
     // Overlays
@@ -157,6 +160,15 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
                 pushNav(NavEntry{QStringLiteral("album"), {}, albumData});
             });
 
+    connect(track_table_view_, &TrackTableView::searchQueryRequested, this,
+            [this](const QString& query) {
+                sidebar_->setNavigationState(QStringLiteral("search"),
+                                             sidebar_->activePlaylistId());
+                view_stack_->setCurrentWidget(search_view_);
+                pushNav(NavEntry{QStringLiteral("search"), {}, {}});
+                search_view_->searchFor(query);
+            });
+
     connect(search_view_, &SearchView::albumOpened, this, [this](const QVariantMap& albumData) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
         view_stack_->setCurrentWidget(track_table_view_);
@@ -170,6 +182,7 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
     });
 
     setupShortcuts();
+    setupSystemTray();
     updateNavButtons();
 }
 
@@ -210,7 +223,130 @@ void MainWindow::setupShortcuts() {
         if (isTextInputActive()) return;
         if (player_) player_->setMuted(!player_->muted());
     });
-    addShortcut(QStringLiteral("Ctrl+Q"), []() { QApplication::quit(); });
+    addShortcut(QStringLiteral("Ctrl+Q"), [this]() {
+        quitting_ = true;
+        saveUiState();
+        QApplication::quit();
+    });
+}
+
+void MainWindow::setupSystemTray() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
+
+    tray_icon_ = new QSystemTrayIcon(
+        icons::makeIcon(icons::Glyph::BrandLogo, QSize(32, 32), theme::kAccent), this);
+    tray_icon_->setToolTip(QStringLiteral("Sppoti"));
+
+    auto* menu = new QMenu(this);
+    auto* showHideAct = menu->addAction(QStringLiteral("Show / Hide"));
+    connect(showHideAct, &QAction::triggered, this, [this]() {
+        if (isVisible() && !isMinimized()) {
+            hide();
+        } else {
+            raiseAndActivate();
+        }
+    });
+
+    menu->addSeparator();
+    tray_play_action_ = menu->addAction(QStringLiteral("Play / Pause"));
+    connect(tray_play_action_, &QAction::triggered, this, [this]() {
+        if (player_) player_->togglePlayPause();
+    });
+    auto* nextAct = menu->addAction(QStringLiteral("Next Track"));
+    connect(nextAct, &QAction::triggered, this, [this]() {
+        if (player_) player_->nextTrack();
+    });
+    auto* prevAct = menu->addAction(QStringLiteral("Previous Track"));
+    connect(prevAct, &QAction::triggered, this, [this]() {
+        if (player_) player_->previousTrack();
+    });
+
+    menu->addSeparator();
+    auto* quitAct = menu->addAction(QStringLiteral("Quit"));
+    connect(quitAct, &QAction::triggered, this, [this]() {
+        quitting_ = true;
+        saveUiState();
+        QApplication::quit();
+    });
+
+    tray_icon_->setContextMenu(menu);
+    connect(tray_icon_, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+                    if (isVisible() && !isMinimized()) {
+                        hide();
+                    } else {
+                        raiseAndActivate();
+                    }
+                }
+            });
+
+    if (player_) {
+        auto syncPlayLabel = [this]() {
+            if (!tray_play_action_) return;
+            tray_play_action_->setText(player_->playing() ? QStringLiteral("Pause")
+                                                          : QStringLiteral("Play"));
+        };
+        connect(player_, &PlayerBridge::playingChanged, this, syncPlayLabel);
+        syncPlayLabel();
+    }
+
+    tray_icon_->show();
+}
+
+void MainWindow::raiseAndActivate() {
+    if (isMinimized()) showNormal();
+    show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::saveUiState() {
+    QSettings settings(QStringLiteral("sppoti"), QStringLiteral("Sppoti"));
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    if (queue_drawer_) {
+        settings.setValue(QStringLiteral("ui/queueOpen"), queue_drawer_->isOpen());
+    }
+    if (player_) {
+        settings.setValue(QStringLiteral("audio/volume"), static_cast<double>(player_->volume()));
+        settings.setValue(QStringLiteral("audio/muted"), player_->muted());
+    }
+}
+
+void MainWindow::restoreUiState() {
+    QSettings settings(QStringLiteral("sppoti"), QStringLiteral("Sppoti"));
+    const QByteArray geom = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    if (!geom.isEmpty()) {
+        restoreGeometry(geom);
+    }
+    if (queue_drawer_ && settings.contains(QStringLiteral("ui/queueOpen"))) {
+        const bool open = settings.value(QStringLiteral("ui/queueOpen"), true).toBool();
+        if (!open) {
+            queue_drawer_->setOpen(false);
+            queue_drawer_->setMaximumWidth(0);
+            queue_drawer_->hide();
+        }
+    }
+    if (player_) {
+        if (settings.contains(QStringLiteral("audio/volume"))) {
+            const float vol =
+                static_cast<float>(settings.value(QStringLiteral("audio/volume"), 1.0).toDouble());
+            player_->setVolume(std::clamp(vol, 0.0f, 1.0f));
+        }
+        if (settings.contains(QStringLiteral("audio/muted"))) {
+            player_->setMuted(settings.value(QStringLiteral("audio/muted"), false).toBool());
+        }
+    }
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    saveUiState();
+    if (!quitting_ && tray_icon_ && tray_icon_->isVisible()) {
+        hide();
+        event->ignore();
+        return;
+    }
+    QWidget::closeEvent(event);
 }
 
 bool MainWindow::isTextInputActive() const {

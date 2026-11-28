@@ -1,9 +1,12 @@
 #include "app/ui/search_view.hpp"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -184,6 +187,41 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
     connect(delegate, &TrackItemDelegate::enqueueRequested, this, [this](const QString& uri) {
         if (library_) library_->enqueueTrackByUri(uri);
     });
+    connect(delegate, &TrackItemDelegate::toggleLikeRequested, this, [this](const QString& id) {
+        if (library_) library_->toggleLikeTrack(id);
+    });
+    tracks_list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tracks_list_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const QModelIndex idx = tracks_list_->indexAt(pos);
+        if (!idx.isValid()) return;
+        const QString id = idx.data(TrackListModel::TrackIdRole).toString();
+        const QString uri = idx.data(TrackListModel::UriRole).toString();
+        const bool liked = idx.data(TrackListModel::IsLikedRole).toBool();
+
+        QMenu menu(this);
+        auto* playAct = menu.addAction(QStringLiteral("Play"));
+        auto* queueAct = menu.addAction(QStringLiteral("Add to Queue"));
+        auto* likeAct = menu.addAction(liked ? QStringLiteral("Remove from Liked Songs")
+                                             : QStringLiteral("Save to Liked Songs"));
+        menu.addSeparator();
+        auto* copyUrlAct = menu.addAction(QStringLiteral("Copy Spotify Link"));
+        auto* copyUriAct = menu.addAction(QStringLiteral("Copy Spotify URI"));
+
+        QAction* chosen = menu.exec(tracks_list_->viewport()->mapToGlobal(pos));
+        if (!chosen) return;
+        if (chosen == playAct && player_ && !uri.isEmpty()) {
+            player_->playTrack(uri);
+        } else if (chosen == queueAct && library_ && !uri.isEmpty()) {
+            library_->enqueueTrackByUri(uri);
+        } else if (chosen == likeAct && library_ && !id.isEmpty()) {
+            library_->toggleLikeTrack(id);
+        } else if (chosen == copyUrlAct && !id.isEmpty()) {
+            QApplication::clipboard()->setText(
+                QStringLiteral("https://open.spotify.com/track/%1").arg(id));
+        } else if (chosen == copyUriAct && !uri.isEmpty()) {
+            QApplication::clipboard()->setText(uri);
+        }
+    });
     connect(tracks_list_, &QListView::doubleClicked, this, [this](const QModelIndex& idx) {
         if (!player_ || !idx.isValid()) return;
         const QString uri = idx.data(TrackListModel::UriRole).toString();
@@ -255,6 +293,14 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
 void SearchView::focusSearch() {
     search_input_->setFocus(Qt::ShortcutFocusReason);
     search_input_->selectAll();
+}
+
+void SearchView::searchFor(const QString& query) {
+    debounce_timer_->stop();
+    search_input_->setText(query);
+    if (library_ && !query.trimmed().isEmpty()) {
+        library_->search(query.trimmed());
+    }
 }
 
 void SearchView::hideEvent(QHideEvent* event) {

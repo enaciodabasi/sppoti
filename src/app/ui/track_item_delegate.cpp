@@ -36,6 +36,12 @@ QRect TrackItemDelegate::enqueueButtonRect(const QRect& rowRect) const {
     return QRect(x, y, btnSize, btnSize);
 }
 
+QRect TrackItemDelegate::heartButtonRect(const QRect& rowRect) const {
+    if (mode_ == Mode::Queue) return {};
+    const QRect enq = enqueueButtonRect(rowRect);
+    return QRect(enq.left() - 28, enq.top(), 24, 24);
+}
+
 void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
                               const QModelIndex& index) const {
     painter->save();
@@ -60,18 +66,20 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const QString artUrl = index.data(TrackListModel::ArtUrlRole).toString();
     const int durationMs = index.data(TrackListModel::DurationMsRole).toInt();
     const bool isPlaying = index.data(TrackListModel::IsPlayingRole).toBool();
+    const bool isLiked = index.data(TrackListModel::IsLikedRole).toBool();
 
     const auto drawArt = [&](const QRect& artRect, const QSize& reqSize) {
-        QPixmap pm;
-        if (art_loader_ && !artUrl.isEmpty()) {
-            pm = art_loader_->cachedPixmap(artUrl, reqSize);
-            if (pm.isNull()) {
+        if (art_loader_) {
+            if (!artUrl.isEmpty() && art_loader_->cachedPixmap(artUrl, reqSize).isNull()) {
                 art_loader_->requestImage(artUrl, reqSize);
             }
+            const QPixmap rounded = art_loader_->cachedRoundedPixmap(artUrl, artRect.size(), 4,
+                                                                     theme::kSurfaceElevated);
+            painter->drawPixmap(artRect.topLeft(), rounded);
+        } else {
+            painter->drawPixmap(artRect.topLeft(), icons::roundedPixmap({}, artRect.size(), 4,
+                                                                        theme::kSurfaceElevated));
         }
-        const QPixmap rounded =
-            icons::roundedPixmap(pm, artRect.size(), 4, theme::kSurfaceElevated);
-        painter->drawPixmap(artRect.topLeft(), rounded);
     };
 
     QFont titleFont = option.font;
@@ -134,8 +142,8 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
                           QFontMetrics(subFont).elidedText(artist, Qt::ElideRight, titleColW));
         x += titleColW + 12;
 
-        const QRect btnRect = enqueueButtonRect(rect);
-        const int albumW = std::max(0, btnRect.left() - x - 12);
+        const QRect heartRect = heartButtonRect(rect);
+        const int albumW = std::max(0, heartRect.left() - x - 12);
         QFont albFont = option.font;
         albFont.setPixelSize(12);
         painter->setFont(albFont);
@@ -149,8 +157,8 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         drawArt(artRect, QSize(68, 68));
         x += 34 + 12;
 
-        const QRect btnRect = enqueueButtonRect(rect);
-        const int titleColW = std::max(60, btnRect.left() - x - 12);
+        const QRect heartRect = heartButtonRect(rect);
+        const int titleColW = std::max(60, heartRect.left() - x - 12);
         titleFont.setPixelSize(13);
         subFont.setPixelSize(11);
 
@@ -166,6 +174,19 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         painter->drawText(QRect(x, rect.top() + 25, titleColW, 16),
                           Qt::AlignVCenter | Qt::AlignLeft,
                           QFontMetrics(subFont).elidedText(subtitle, Qt::ElideRight, titleColW));
+    }
+
+    // Heart like/unlike button (visible when liked or hovered)
+    const QRect heartRect = heartButtonRect(rect);
+    if ((isLiked || hovered) && heartRect.isValid()) {
+        const bool overHeart = heartRect.contains(hover_pos_);
+        QFont heartFont = option.font;
+        heartFont.setPixelSize(14);
+        painter->setFont(heartFont);
+        painter->setPen(isLiked ? theme::kAccent
+                                : (overHeart ? theme::kTextPrimary : theme::kTextSecondary));
+        painter->drawText(heartRect, Qt::AlignCenter,
+                          isLiked ? QStringLiteral("♥") : QStringLiteral("♡"));
     }
 
     // Hover '+' enqueue button
@@ -209,12 +230,17 @@ bool TrackItemDelegate::editorEvent(QEvent* event, QAbstractItemModel*,
 
     if (event->type() == QEvent::MouseButtonRelease) {
         auto* me = static_cast<QMouseEvent*>(event);
-        if (me->button() == Qt::LeftButton && enqueueButtonRect(option.rect).contains(me->pos())) {
-            const QString uri = index.data(TrackListModel::UriRole).toString();
-            if (!uri.isEmpty()) {
-                emit enqueueRequested(uri);
+        if (me->button() == Qt::LeftButton) {
+            if (enqueueButtonRect(option.rect).contains(me->pos())) {
+                const QString uri = index.data(TrackListModel::UriRole).toString();
+                if (!uri.isEmpty()) emit enqueueRequested(uri);
+                return true;
             }
-            return true;
+            if (heartButtonRect(option.rect).contains(me->pos())) {
+                const QString trackId = index.data(TrackListModel::TrackIdRole).toString();
+                if (!trackId.isEmpty()) emit toggleLikeRequested(trackId);
+                return true;
+            }
         }
     }
 

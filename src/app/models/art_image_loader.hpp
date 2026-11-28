@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <QPixmap>
 #include <QSet>
@@ -19,6 +20,8 @@ public:
                             QObject* parent = nullptr);
 
     QPixmap cachedPixmap(const QString& url, const QSize& size) const;
+    QPixmap cachedRoundedPixmap(const QString& url, const QSize& displaySize, int radius,
+                                const QColor& fallbackBg) const;
     void requestImage(const QString& url, const QSize& size);
 
 signals:

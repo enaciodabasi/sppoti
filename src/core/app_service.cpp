@@ -105,7 +105,12 @@ AppService::AppService(AppServiceDeps deps)
         auto pls = db_->load_playlists();
         if (pls) snapshot_.playlists = std::move(*pls);
         auto liked = db_->load_liked_tracks();
-        if (liked) snapshot_.active_tracks = std::move(*liked);
+        if (liked) {
+            snapshot_.liked_track_ids.clear();
+            snapshot_.liked_track_ids.reserve(liked->size());
+            for (const auto& t : *liked) snapshot_.liked_track_ids.push_back(t.id);
+            snapshot_.active_tracks = std::move(*liked);
+        }
     }
     snapshot_.active_title = "Liked Songs";
     snapshot_.active_kind = "liked";
@@ -431,6 +436,43 @@ std::vector<Track> AppService::filterLocalTracks(std::string_view query, size_t 
     return res ? std::move(*res) : std::vector<Track>{};
 }
 
+void AppService::toggleLikeTrack(std::string track_id) {
+    if (track_id.empty()) return;
+
+    bool will_like = true;
+    {
+        std::lock_guard lock(mutex_);
+        auto it =
+            std::find(snapshot_.liked_track_ids.begin(), snapshot_.liked_track_ids.end(), track_id);
+        if (it != snapshot_.liked_track_ids.end()) {
+            snapshot_.liked_track_ids.erase(it);
+            will_like = false;
+        } else {
+            snapshot_.liked_track_ids.push_back(track_id);
+            will_like = true;
+        }
+    }
+    notify_observers();
+
+    enqueue_task([this, track_id = std::move(track_id), will_like]() {
+        auto res = will_like ? spotify_api_->save_track(track_id)
+                             : spotify_api_->remove_saved_track(track_id);
+        if (!res) {
+            {
+                std::lock_guard lock(mutex_);
+                auto it = std::find(snapshot_.liked_track_ids.begin(),
+                                    snapshot_.liked_track_ids.end(), track_id);
+                if (will_like && it != snapshot_.liked_track_ids.end()) {
+                    snapshot_.liked_track_ids.erase(it);
+                } else if (!will_like && it == snapshot_.liked_track_ids.end()) {
+                    snapshot_.liked_track_ids.push_back(track_id);
+                }
+            }
+            set_error(res.error(), [this, track_id]() { toggleLikeTrack(track_id); });
+        }
+    });
+}
+
 void AppService::openLikedTracks() {
     {
         std::lock_guard lock(mutex_);
@@ -444,7 +486,12 @@ void AppService::openLikedTracks() {
         snapshot_.error.reset();
         if (db_) {
             auto liked = db_->load_liked_tracks();
-            if (liked) snapshot_.active_tracks = std::move(*liked);
+            if (liked) {
+                snapshot_.liked_track_ids.clear();
+                snapshot_.liked_track_ids.reserve(liked->size());
+                for (const auto& t : *liked) snapshot_.liked_track_ids.push_back(t.id);
+                snapshot_.active_tracks = std::move(*liked);
+            }
         }
     }
     notify_observers();
@@ -788,6 +835,9 @@ std::expected<void, AppError> AppService::do_sync_library() {
         }
         {
             std::lock_guard lock(mutex_);
+            snapshot_.liked_track_ids.clear();
+            snapshot_.liked_track_ids.reserve(tracks_res->size());
+            for (const auto& t : *tracks_res) snapshot_.liked_track_ids.push_back(t.id);
             if (active_playlist_id_.empty()) {
                 snapshot_.active_tracks = *tracks_res;
             }

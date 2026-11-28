@@ -7,6 +7,7 @@
 #include <QWidget>
 
 #include "app/models/art_image_loader.hpp"
+#include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/ui/scrub_slider.hpp"
 
@@ -16,7 +17,7 @@ class NowPlayingBar : public QWidget {
     Q_OBJECT
 
 public:
-    explicit NowPlayingBar(PlayerBridge* player, ArtImageLoader* art_loader,
+    explicit NowPlayingBar(PlayerBridge* player, LibraryBridge* library, ArtImageLoader* art_loader,
                            QWidget* parent = nullptr);
 
     QColor animatedAccentColor() const noexcept { return animated_accent_; }
@@ -29,14 +30,17 @@ protected:
 
 private:
     void updateTrackInfo();
+    void updateLikeButton();
     void updatePlaybackControls();
     void updateProgress();
     void updateVolume();
     void animateAccentTo(const QColor& target);
 
     PlayerBridge* player_{nullptr};
+    LibraryBridge* library_{nullptr};
     ArtImageLoader* art_loader_{nullptr};
     QString current_art_url_{};
+    QString current_track_id_{};
 
     QColor animated_accent_{30, 215, 96};
     QVariantAnimation* accent_anim_{nullptr};
@@ -44,6 +48,7 @@ private:
     QLabel* art_label_{nullptr};
     QLabel* title_label_{nullptr};
     QLabel* artist_label_{nullptr};
+    QPushButton* like_btn_{nullptr};
 
     QPushButton* shuffle_btn_{nullptr};
     QPushButton* prev_btn_{nullptr};

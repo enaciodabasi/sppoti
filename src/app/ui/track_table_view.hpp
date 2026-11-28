@@ -41,6 +41,7 @@ public:
 
 signals:
     void albumOpened(const QVariantMap& albumData);
+    void searchQueryRequested(const QString& query);
 
 private:
     void syncActiveView();

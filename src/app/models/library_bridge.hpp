@@ -5,6 +5,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
+#include <unordered_set>
 
 #include "app/models/queue_list_model.hpp"
 #include "app/models/track_list_model.hpp"
@@ -76,6 +77,13 @@ public:
     Q_INVOKABLE void enqueueTrackByUri(const QString& uri) {
         if (app_service_) app_service_->enqueueTrackByUri(uri.toStdString());
     }
+    Q_INVOKABLE bool isTrackLiked(const QString& trackId) const {
+        return !trackId.isEmpty() && liked_ids_.contains(trackId.toStdString());
+    }
+    Q_INVOKABLE void toggleLikeTrack(const QString& trackId) {
+        if (app_service_ && !trackId.isEmpty())
+            app_service_->toggleLikeTrack(trackId.toStdString());
+    }
     Q_INVOKABLE void search(const QString& q) {
         if (app_service_) app_service_->search(q.toStdString());
     }
@@ -87,6 +95,7 @@ signals:
     void playlistsChanged();
     void searchResultsChanged();
     void activeViewChanged();
+    void likedTracksChanged();
 
 private:
     void applySnapshot(const sppoti::core::StateSnapshot& snapshot);
@@ -104,6 +113,7 @@ private:
     std::vector<sppoti::core::Album> last_search_albums_{};
     std::vector<sppoti::core::Artist> last_search_artists_{};
     std::vector<sppoti::core::Album> last_active_albums_{};
+    std::unordered_set<std::string> liked_ids_{};
     TrackListModel* active_tracks_model_{nullptr};
     QueueListModel* queue_model_{nullptr};
     TrackListModel* search_results_model_{nullptr};

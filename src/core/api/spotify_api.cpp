@@ -473,4 +473,21 @@ std::expected<SearchResults, AppError> SpotifyApi::search(std::string_view query
     }
 }
 
+std::expected<void, AppError> SpotifyApi::save_track(std::string_view track_id) {
+    if (track_id.empty()) return std::unexpected(AppError{400, "Empty track id", false});
+    HttpRequest req{"PUT", "https://api.spotify.com/v1/me/tracks?ids=" + url_encode(track_id)};
+    req.headers.emplace_back("Content-Type", "application/json");
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    return {};
+}
+
+std::expected<void, AppError> SpotifyApi::remove_saved_track(std::string_view track_id) {
+    if (track_id.empty()) return std::unexpected(AppError{400, "Empty track id", false});
+    HttpRequest req{"DELETE", "https://api.spotify.com/v1/me/tracks?ids=" + url_encode(track_id)};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    return {};
+}
+
 }  // namespace sppoti::core

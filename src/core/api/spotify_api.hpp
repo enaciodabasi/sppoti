@@ -33,6 +33,8 @@ public:
                                                                   std::string_view artist_name = "",
                                                                   uint32_t limit = 10);
     std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 10);
+    std::expected<void, AppError> save_track(std::string_view track_id);
+    std::expected<void, AppError> remove_saved_track(std::string_view track_id);
 
     void set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn);
 

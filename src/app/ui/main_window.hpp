@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QAction>
+#include <QCloseEvent>
 #include <QColor>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QSystemTrayIcon>
 #include <QVariantAnimation>
 #include <QVariantMap>
 #include <QWidget>
@@ -44,8 +47,13 @@ public:
     MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoader* art_loader,
                QWidget* parent = nullptr);
 
+    void raiseAndActivate();
+    void saveUiState();
+    void restoreUiState();
+
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     struct NavEntry {
@@ -56,6 +64,7 @@ private:
     };
 
     void setupShortcuts();
+    void setupSystemTray();
     bool isTextInputActive() const;
     void pushNav(const NavEntry& entry);
     void applyNav(const NavEntry& entry);
@@ -78,6 +87,10 @@ private:
     NowPlayingBar* now_playing_bar_{nullptr};
     ErrorBanner* error_banner_{nullptr};
     LoginOverlay* login_overlay_{nullptr};
+
+    QSystemTrayIcon* tray_icon_{nullptr};
+    QAction* tray_play_action_{nullptr};
+    bool quitting_{false};
 
     std::vector<NavEntry> nav_history_{{NavEntry{QStringLiteral("home"), {}, {}}}};
     size_t nav_index_{0};

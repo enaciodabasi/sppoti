@@ -80,6 +80,7 @@ public:
     void previousTrack();
     void enqueueTrack(Track track);
     void enqueueTrackByUri(std::string_view track_uri);
+    void toggleLikeTrack(std::string track_id);
     void setVolume(float linear_0_to_1);
     void setMuted(bool muted);
     void setShuffle(bool enabled);

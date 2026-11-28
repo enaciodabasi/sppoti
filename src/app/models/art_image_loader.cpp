@@ -5,6 +5,8 @@
 #include <QImage>
 #include <QImageReader>
 #include <QMetaObject>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPixmapCache>
 #include <QPointer>
 #include <QThreadPool>
@@ -27,6 +29,59 @@ QPixmap ArtImageLoader::cachedPixmap(const QString& url, const QSize& size) cons
         return pm;
     }
     return {};
+}
+
+QPixmap ArtImageLoader::cachedRoundedPixmap(const QString& url, const QSize& displaySize,
+                                            int radius, const QColor& fallbackBg) const {
+    if (!displaySize.isValid() || displaySize.width() <= 0 || displaySize.height() <= 0) {
+        return {};
+    }
+
+    const QString roundKey = url.isEmpty() ? QStringLiteral("rnd:empty:%1x%2:r%3:%4")
+                                                 .arg(displaySize.width())
+                                                 .arg(displaySize.height())
+                                                 .arg(radius)
+                                                 .arg(fallbackBg.rgba())
+                                           : QStringLiteral("rnd:%1x%2:r%3:%4")
+                                                 .arg(displaySize.width())
+                                                 .arg(displaySize.height())
+                                                 .arg(radius)
+                                                 .arg(url);
+
+    QPixmap cached;
+    if (QPixmapCache::find(roundKey, &cached)) {
+        return cached;
+    }
+
+    QPixmap src;
+    if (!url.isEmpty()) {
+        src = cachedPixmap(url, displaySize * 2);
+        if (src.isNull()) {
+            // Return cached placeholder without caching under the URL key
+            return cachedRoundedPixmap(QString{}, displaySize, radius, fallbackBg);
+        }
+    }
+
+    QPixmap out(displaySize);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, displaySize.width(), displaySize.height()), radius, radius);
+    p.setClipPath(clip);
+    p.fillRect(QRect(QPoint(0, 0), displaySize), fallbackBg);
+
+    if (!src.isNull()) {
+        QPixmap scaled =
+            src.scaled(displaySize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const int x = (displaySize.width() - scaled.width()) / 2;
+        const int y = (displaySize.height() - scaled.height()) / 2;
+        p.drawPixmap(x, y, scaled);
+    }
+
+    QPixmapCache::insert(roundKey, out);
+    return out;
 }
 
 void ArtImageLoader::requestImage(const QString& url, const QSize& size) {

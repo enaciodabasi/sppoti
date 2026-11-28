@@ -27,9 +27,11 @@ public:
 
 signals:
     void enqueueRequested(const QString& uri);
+    void toggleLikeRequested(const QString& trackId);
 
 private:
     QRect enqueueButtonRect(const QRect& rowRect) const;
+    QRect heartButtonRect(const QRect& rowRect) const;
 
     ArtImageLoader* art_loader_{nullptr};
     Mode mode_{Mode::Table};

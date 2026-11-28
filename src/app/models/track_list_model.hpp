@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QString>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "core/types.hpp"
@@ -21,7 +22,8 @@ public:
         AlbumRole,
         DurationMsRole,
         ArtUrlRole,
-        IsPlayingRole
+        IsPlayingRole,
+        IsLikedRole
     };
     Q_ENUM(Roles)
 
@@ -34,11 +36,13 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setTracks(std::vector<sppoti::core::Track> tracks, const std::string& playing_uri = "");
+    void setLikedIds(const std::unordered_set<std::string>& liked_ids);
     const std::vector<sppoti::core::Track>& tracks() const noexcept { return tracks_; }
 
 private:
     std::vector<sppoti::core::Track> tracks_{};
     std::string playing_uri_{};
+    std::unordered_set<std::string> liked_ids_{};
 };
 
 }  // namespace sppoti::app

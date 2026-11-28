@@ -8,6 +8,7 @@ add_library(sppoti_models STATIC
     models/queue_list_model.cpp
     models/art_image_loader.cpp
     platform/mpris_adapter.cpp
+    platform/single_instance.cpp
     platform/soloist_updater.cpp
 )
 set_target_properties(sppoti_models PROPERTIES AUTOMOC ON)

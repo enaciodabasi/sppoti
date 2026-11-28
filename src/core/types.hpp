@@ -78,6 +78,7 @@ struct StateSnapshot {
     bool loading_view{false};
     std::string user_display_name{};
     std::vector<Playlist> playlists{};
+    std::vector<std::string> liked_track_ids{};
     std::vector<Track> active_tracks{};
     std::vector<Album> active_albums{};
     std::string active_title{};

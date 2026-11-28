@@ -71,6 +71,26 @@ void applyDarkTheme(QApplication& app) {
             background: none;
             width: 0px;
         }
+        QMenu {
+            background-color: #242424;
+            color: #FFFFFF;
+            border: 1px solid #383838;
+            border-radius: 6px;
+            padding: 4px;
+        }
+        QMenu::item {
+            padding: 6px 18px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        QMenu::item:selected {
+            background-color: #383838;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #383838;
+            margin: 4px 8px;
+        }
     )"));
 }
 

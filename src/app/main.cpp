@@ -29,7 +29,9 @@
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/platform/mpris_adapter.hpp"
+#include "app/platform/single_instance.hpp"
 #include "app/platform/soloist_updater.hpp"
+#include "app/ui/icons.hpp"
 #include "app/ui/main_window.hpp"
 #include "app/ui/theme.hpp"
 #include "core/api/http_client.hpp"
@@ -110,6 +112,16 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Sppoti"));
     app.setOrganizationName(QStringLiteral("sppoti"));
+    app.setDesktopFileName(QStringLiteral("sppoti"));
+    app.setWindowIcon(sppoti::app::icons::makeIcon(sppoti::app::icons::Glyph::BrandLogo,
+                                                   QSize(64, 64), sppoti::app::theme::kAccent));
+
+    sppoti::app::SingleInstanceGuard single_instance("sppoti");
+    if (single_instance.tryActivateExisting()) {
+        return 0;
+    }
+    single_instance.startListening();
+
     sppoti::app::theme::applyDarkTheme(app);
     QThreadPool::globalInstance()->setMaxThreadCount(2);
     QPixmapCache::setCacheLimit(4096);
@@ -301,6 +313,11 @@ int main(int argc, char* argv[]) {
     sppoti::app::ArtImageLoader art_loader(app_service->image_cache());
 
     sppoti::app::MainWindow window(&player_bridge, &library_bridge, &art_loader);
+    window.restoreUiState();
+    QObject::connect(&single_instance, &sppoti::app::SingleInstanceGuard::activateRequested,
+                     &window, &sppoti::app::MainWindow::raiseAndActivate);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &window,
+                     &sppoti::app::MainWindow::saveUiState);
     window.show();
 
 #ifdef __GLIBC__
