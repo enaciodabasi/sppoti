@@ -82,3 +82,73 @@ cmake --build build/release
 ```bash
 QT_QPA_PLATFORM=offscreen dbus-run-session -- ctest --preset dev --output-on-failure
 ```
+
+## Benchmarks
+
+Release microbenchmarks live in `benchmarks/` and are off unless you configure the `bench` preset. Google Benchmark links only into `sppoti_bench` and `sppoti_bench_qt`. `ctest --preset dev` excludes the `benchmark` label.
+
+```bash
+cmake --preset bench
+cmake --build --preset bench
+./build/bench/benchmarks/sppoti_bench --benchmark_min_time=0.05s
+QT_QPA_PLATFORM=offscreen ./build/bench/benchmarks/sppoti_bench_qt --benchmark_min_time=0.05s --benchmark_filter=-resources
+QT_QPA_PLATFORM=xcb ./build/bench/benchmarks/sppoti_bench_qt --benchmark_filter=resources
+```
+
+`ctest --preset bench` runs both binaries with a 0.05 s minimum time. The Qt test forces the offscreen platform.
+
+Benches use local fixtures: SQLite on a temp directory, in-memory playlist JSON, a mock Soloist socket on localhost, and `AudioEngine::render_frames` off the PipeWire thread. A failing secret store keeps `AppService` from starting a library sync.
+
+Sampled on 29 Nov 2026. Release, 16 threads at about 4.55 GHz, 16 MB L3, CPU frequency scaling on, `--benchmark_min_time=0.05s`. Smoke sample. The 1024-frame ring and render rows moved by about 10× between passes under scaling (a quieter pass was ~0.3 µs for 1024 pushes).
+
+### Core
+
+| Bench | Size | CPU time |
+| --- | --- | --- |
+| Ring push/pop | 64 / 256 / 1024 frames | 25 ns / 66 ns / 3.0 µs |
+| `render_frames` (volume 0.5, push then pull) | 64 / 256 / 1024 frames | 48 ns / 134 ns / 3.4 µs |
+| Open DB and read home rows | 50 / 500 | 0.90 ms / 2.3 ms |
+| Load one playlist | 50 / 500 / 5000 tracks | 0.082 ms / 0.63 ms / 6.9 ms |
+| FTS word `silver` | 1k / 10k / 50k tracks | 0.85 ms / 4.7 ms / 27 ms |
+| `LIKE` prefix `si` | 1k / 10k / 50k tracks | 0.15–0.16 ms |
+| Upsert tracks | 500 / 5000 | 20 ms / 209 ms |
+| Replace playlist tracks | 500 / 5000 | 19 ms / 208 ms |
+| Parse LRC | 8 / 500 lines | 0.86 µs / 59 µs |
+| Load lyrics | hit / missing | 13 µs / 7.8 µs |
+| Accent color, solid 256² | PNG / JPEG | 0.54 ms / 0.16 ms |
+| Image cache hit | memory / disk | 24 µs (34 µs wall) / 10 µs (96 µs wall) |
+| `play` | 500 / 5000 queue | 0.20 ms / 1.76 ms |
+| Shuffle toggle | 500 / 5000 queue | 0.13 ms / 1.36 ms |
+| Advance | 500 / 5000 queue | 66 µs / 0.71 ms |
+| `AppService` construct | 50 / 500 home rows | 1.3 ms (1.6 ms wall) / 3.0 ms (3.6 ms wall) |
+| `snapshot_shared` | 500 playlists + 5000 liked | 0.85 ms |
+| Parse playlist-page JSON | 50 / 100 tracks | 0.40 ms / 0.68 ms |
+| Soloist command round trip | localhost mock socket | 31 µs (106 µs wall) |
+
+At 50k tracks the trigram word query is 27 ms and the 2-character `LIKE` path stays at 0.16 ms. Opening a library of 500 home rows is 2.3 ms. Copying a snapshot of 5000 liked tracks is 0.85 ms. One masked WebSocket command on localhost is 106 µs wall.
+
+### Qt widgets
+
+Same machine and minimum time, `QT_QPA_PLATFORM=offscreen`.
+
+| Bench | CPU time |
+| --- | --- |
+| Track filter, 5000 rows (`silver` / no match) | 1.43 ms |
+| Lyrics relayout + hit test, 200 lines | 0.96 ms |
+| Lyrics relayout + hit test, 2000 lines | 10.5 ms |
+| Rounded-pixmap cache hit | 1.80 µs |
+| `TrackListModel::setTracks`, 5000 rows (copy + reset) | 0.87 ms |
+
+### Process resources
+
+`resources/main_window` on `xcb`. Window 1200×800. Library seeded with 200 playlists and 200 liked tracks. Playback backend is a silent stub, so the process has no Soloist child, no `librespot`, and no PipeWire stream.
+
+| | |
+| --- | --- |
+| RSS | 66 MB |
+| Peak RSS (`VmHWM`) | 76 MB |
+| CPU | 140% of one core across 0.41 s of filter edits and repaints |
+| GPU client | no `/dev/dri` fd, DRM engine time 0 |
+| GPU device busy | 20% for the whole card, shared with the desktop |
+
+Widgets paint with `QPainter`. A full session with playback daemons and decoded album art sits nearer 90–100 MB RSS.
