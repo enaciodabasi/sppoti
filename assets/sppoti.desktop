@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sppoti
+GenericName=Music Player
+Comment=Lightweight native Linux Spotify client
+Exec=sppoti
+Icon=sppoti
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+StartupNotify=true
+StartupWMClass=sppoti
