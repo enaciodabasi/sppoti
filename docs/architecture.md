@@ -9,19 +9,20 @@ Sppoti is a native Linux Spotify desktop client designed for low memory footprin
 ```mermaid
 flowchart TD
     subgraph UI["Qt 6 Presentation & Platform Layer (src/app/)"]
-        WIDGETS["Qt 6 Widgets Views\nMainWindow, Sidebar, TrackTableView,\nSearchView, NowPlayingBar,\nQueueDrawer, LoginOverlay, ErrorBanner"]
-        PB["PlayerBridge\n(QObject properties & commands)"]
-        LB["LibraryBridge\n(Playlists, TrackListModel, QueueListModel)"]
+        WIDGETS["Qt 6 Widgets Views\nMainWindow, HomeView, Sidebar,\nTrackTableView, SearchView, LyricsView,\nNowPlayingBar, QueueDrawer, Overlays"]
+        PB["PlayerBridge\n(QObject properties, commands & lyrics)"]
+        LB["LibraryBridge\n(Playlists, Models, Saved Albums/Artists)"]
         ART["ArtImageLoader\n(Async QThreadPool + QPixmapCache)"]
         MPRIS["MprisAdapter\n(org.mpris.MediaPlayer2.sppoti)"]
+        PLAT["SingleInstanceGuard & SoloistUpdater\n(AF_UNIX socket & 90-day CDN updater)"]
     end
 
     subgraph Core["Qt-Free C++23 Core (src/core/)"]
         SVC["AppService\n(Facade, StateSnapshot, 2-Thread Worker Pool)"]
         PC["PlaybackController\n(Queue, Shuffle, Repeat, Transitions)"]
-        API["SpotifyApi\n(Web API, Pagination, 401/429 Retry)"]
+        API["SpotifyApi & LrclibClient\n(Web API + LRCLIB Synced Lyrics)"]
         OAUTH["OAuthClient\n(PKCE + Loopback Callback)"]
-        DB["LibraryDb\n(SQLite WAL + FTS5 + snapshot_id Cache)"]
+        DB["LibraryDb\n(SQLite WAL + FTS5 + Lyrics/Recent Cache)"]
         IMG["ImageCache & AccentColor\n(Disk/RAM Cache + Dominant Color)"]
         SEC["LibsecretStore\n(System Keyring)"]
         HTTP["CurlHttpClient\n(libcurl)"]
@@ -78,14 +79,15 @@ flowchart TD
 | Directory | Responsibility | Key Files |
 | --- | --- | --- |
 | `src/core/` | Application facade & shared domain types | `app_service.{hpp,cpp}`, `types.hpp` |
-| `src/core/api/` | Spotify Web API client & HTTP transport | `spotify_api.{hpp,cpp}`, `curl_http_client.cpp` |
+| `src/core/api/` | Spotify Web API client, LRCLIB synced lyrics client, HTTP transport | `spotify_api.{hpp,cpp}`, `lrclib_client.{hpp,cpp}`, `curl_http_client.cpp` |
 | `src/core/auth/` | OAuth 2.0 PKCE + `libsecret` keyring storage | `oauth_client.{hpp,cpp}`, `libsecret_store.cpp` |
-| `src/core/cache/` | SQLite WAL + FTS5 library DB, album art cache, accent extraction | `library_db.{hpp,cpp}`, `image_cache.{hpp,cpp}`, `accent_color.{hpp,cpp}` |
+| `src/core/cache/` | SQLite WAL + FTS5 library/lyrics/recent DB, album art cache, accent extraction | `library_db.{hpp,cpp}`, `image_cache.{hpp,cpp}`, `accent_color.{hpp,cpp}` |
 | `src/core/playback/` | Queue, shuffle, repeat, and track transition state machine | `playback_controller.{hpp,cpp}` |
 | `src/core/audio/` | Swappable playback backends, PipeWire output, lock-free ring buffer | `playback_backend.hpp`, `soloist_backend.{hpp,cpp}`, `audio_engine.{hpp,cpp}`, `librespot_source.{hpp,cpp}`, `pipewire_output.cpp`, `ring_buffer.hpp` |
 | `src/app/models/` | Qt bridges, list models, and async `ArtImageLoader` | `player_bridge.{hpp,cpp}`, `library_bridge.{hpp,cpp}`, `track_list_model.{hpp,cpp}`, `queue_list_model.{hpp,cpp}`, `art_image_loader.{hpp,cpp}` |
-| `src/app/platform/` | Linux session D-Bus MPRIS2 adapter | `mpris_adapter.{hpp,cpp}` |
-| `src/app/ui/` | Dark three-pane Qt 6 Widgets desktop UI | `main_window.{hpp,cpp}`, `sidebar.{hpp,cpp}`, `track_table_view.{hpp,cpp}`, `search_view.{hpp,cpp}`, `now_playing_bar.{hpp,cpp}`, `queue_drawer.{hpp,cpp}`, `login_overlay.{hpp,cpp}`, `error_banner.{hpp,cpp}`, `track_item_delegate.{hpp,cpp}`, `scrub_slider.{hpp,cpp}`, `icons.{hpp,cpp}`, `theme.{hpp,cpp}` |
+| `src/app/platform/` | Linux session D-Bus MPRIS2, POSIX single-instance guard, Soloist auto-updater | `mpris_adapter.{hpp,cpp}`, `single_instance.{hpp,cpp}`, `soloist_updater.{hpp,cpp}` |
+| `src/app/ui/` | Dark three-pane Qt 6 Widgets desktop UI | `main_window.{hpp,cpp}`, `home_view.{hpp,cpp}`, `sidebar.{hpp,cpp}`, `track_table_view.{hpp,cpp}`, `search_view.{hpp,cpp}`, `lyrics_view.{hpp,cpp}`, `now_playing_bar.{hpp,cpp}`, `queue_drawer.{hpp,cpp}`, `login_overlay.{hpp,cpp}`, `error_banner.{hpp,cpp}`, `track_item_delegate.{hpp,cpp}`, `scrub_slider.{hpp,cpp}`, `icons.{hpp,cpp}`, `theme.{hpp,cpp}` |
+| `assets/` | Desktop launcher entry and scalable SVG icon | `sppoti.desktop`, `sppoti.svg` |
 | `crates/sp_bridge/` | Rust `librespot` 0.8 FFI bridge & PCM callback sink | `src/lib.rs`, `src/sink.rs`, `include/sp_bridge.h` |
 
 ---
@@ -188,7 +190,7 @@ sequenceDiagram
     participant App as AppService
     participant DB as LibraryDb (SQLite)
     participant API as SpotifyApi
-    participant UI as QML / Bridges
+    participant UI as Widgets / Bridges
 
     Main->>App: construct AppService(deps)
     App->>DB: load_playlists() & load_liked_tracks()
@@ -290,6 +292,8 @@ erDiagram
         TEXT album
         INTEGER duration_ms
         TEXT art_url
+        TEXT album_id
+        TEXT artist_id
         TEXT added_at
         TEXT raw_json
     }
@@ -297,6 +301,35 @@ erDiagram
         TEXT playlist_id PK,FK
         INTEGER position PK
         TEXT track_id FK
+    }
+    recent_plays {
+        TEXT track_id PK,FK
+        INTEGER played_at
+    }
+    lyrics_cache {
+        TEXT track_id PK
+        TEXT synced_lrc
+        TEXT plain_lyrics
+        INTEGER instrumental
+        INTEGER not_found
+        INTEGER fetched_at
+    }
+    saved_albums {
+        TEXT id PK
+        TEXT uri
+        TEXT name
+        TEXT artist
+        TEXT art_url
+        TEXT release_date
+        INTEGER total_tracks
+        INTEGER position
+    }
+    followed_artists {
+        TEXT id PK
+        TEXT uri
+        TEXT name
+        TEXT image_url
+        INTEGER position
     }
     tracks_fts {
         TEXT title
@@ -310,11 +343,14 @@ erDiagram
 
     playlists ||--o{ playlist_tracks : "ON DELETE CASCADE"
     tracks ||--o{ playlist_tracks : "references"
+    tracks ||--o| recent_plays : "ON DELETE CASCADE"
     tracks ||--|| tracks_fts : "FTS5 triggers (ai/ad/au)"
 ```
 
 - `sync_playlists()` deletes only rows removed from Spotify, preserving `playlist_tracks` across launches.
-- `meta` stores `pl_snap:<playlist_id>` so `openPlaylist()` can skip network calls when a playlist's `snapshot_id` has not changed.
+- `meta` stores `pl_snap:<playlist_id>` and `last_library_sync` so `openPlaylist()` and startup sync skip redundant network calls.
+- `lyrics_cache` stores both synced/plain LRCLIB results and negative `not_found` hits so repeated plays require zero network calls.
+- `recent_plays`, `saved_albums`, and `followed_artists` power the zero-API-call local `HomeView` on startup.
 
 ---
 
@@ -322,20 +358,20 @@ erDiagram
 
 | Thread / Pool | Owner | Responsibilities |
 | --- | --- | --- |
-| **Qt Main (GUI) Thread** | `QGuiApplication` | QML rendering, user input, `PlayerBridge`, `LibraryBridge`, `MprisAdapter` D-Bus slots, `QDesktopServices::openUrl` |
-| **Core Worker Pool (2 threads)** | `AppService` | Network I/O (`SpotifyApi`, `OAuthClient`), SQLite writes, `do_sync_library()`, `openPlaylist()`, `search()` |
+| **Qt Main (GUI) Thread** | `QApplication` | Qt 6 Widgets rendering, user input, `PlayerBridge`, `LibraryBridge`, `MprisAdapter` D-Bus slots, `SingleInstanceGuard` socket notifier, `QDesktopServices::openUrl` |
+| **Core Worker Pool (2 threads)** | `AppService` | Network I/O (`SpotifyApi`, `LrclibClient`, `OAuthClient`), SQLite writes, `do_sync_library()`, `openPlaylist()`, `search()`, `fetchLyricsForCurrentTrack()` |
 | **Soloist Reader Thread** | `SoloistPlaybackBackend` | `poll()` + RFC 6455 frame decoding for `playback_state` and `error` events |
 | **PipeWire RT Thread** | `PipeWireOutput` | Lock-free `RingBuffer` reads and audio rendering (only in `librespot` mode) |
 | **Tokio Runtime (2 threads)** | `crates/sp_bridge` | `librespot` session, OAuth, and audio decoding (only in `librespot` mode) |
-| **Qt Global Thread Pool** | `PlayerBridge` / `ArtImageProvider` | Async album art fetches and dominant accent-color extraction |
+| **Qt Global Thread Pool (2 threads)** | `PlayerBridge` / `ArtImageLoader` / `SoloistUpdater` | Async album art decoding & `QImage::scaled`, dominant accent-color extraction, and background Soloist binary refresh |
 
-**Locking discipline**: `AppService` copies `StateSnapshot` under `mutex_` and invokes observers **outside** the lock, preventing re-entrant deadlocks. Qt bridges re-dispatch every observer callback to the GUI thread with `Qt::QueuedConnection` and `QPointer` lifetime guards.
+**Locking discipline**: `AppService` publishes immutable `std::shared_ptr<const StateSnapshot>` outside `mutex_`, preventing re-entrant deadlocks. Qt bridges re-dispatch observer callbacks to the GUI thread with `Qt::QueuedConnection` and `QPointer` lifetime guards. `SpotifyApi::cancel()` interrupts any active 429 backoff sleep immediately on shutdown.
 
 ---
 
 ## 7. Testing Strategy
 
-The CTest suite (`ctest --preset dev`) runs **106 automated tests** across every layer without requiring live Spotify credentials:
+The CTest suite (`ctest --test-dir build/release --output-on-failure`) runs **107 automated tests** across every layer without requiring live Spotify credentials:
 
-- **Core unit & integration tests** (`tests/core/`): `types_test`, `ring_buffer_test`, `audio_engine_test`, `playback_controller_test`, `library_db_test`, `image_cache_test`, `oauth_test`, `spotify_api_test`, `librespot_source_test`, `soloist_backend_test` (with a real loopback WebSocket mock server), and `app_service_test`.
-- **Qt & platform tests** (`tests/app/`): `models_test`, `qml_smoke_test` (offscreen QML load, zero runtime warnings, shortcuts, accent animation, error/login overlays), and `mpris_adapter_test` (real D-Bus calls inside `dbus-run-session`).
+- **Core unit & integration tests** (`tests/core/`): `types_test`, `ring_buffer_test`, `audio_engine_test`, `playback_controller_test`, `library_db_test`, `image_cache_test`, `oauth_test`, `lrclib_client_test`, `spotify_api_test`, `librespot_source_test` (when enabled), `soloist_backend_test` (with a real loopback WebSocket mock server), and `app_service_test`.
+- **Qt & platform tests** (`tests/app/`): `models_test`, `widgets_smoke_test` (offscreen Qt Widgets layout, `HomeView`/`LyricsView`, shortcuts, accent animation, error/login overlays, `SingleInstanceGuard`, rounded pixmap cache), `soloist_updater_test`, and `mpris_adapter_test` (real D-Bus calls inside `dbus-run-session`).
