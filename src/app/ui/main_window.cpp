@@ -116,8 +116,15 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
     view_stack_ = new QStackedWidget(content_pane_);
     track_table_view_ = new TrackTableView(library_, player_, art_loader_, view_stack_);
     search_view_ = new SearchView(library_, player_, art_loader_, view_stack_);
+    lyrics_view_ = new LyricsView(player_, view_stack_);
     view_stack_->addWidget(track_table_view_);
     view_stack_->addWidget(search_view_);
+    view_stack_->addWidget(lyrics_view_);
+    connect(view_stack_, &QStackedWidget::currentChanged, this, [this]() {
+        if (now_playing_bar_) {
+            now_playing_bar_->setLyricsActive(view_stack_->currentWidget() == lyrics_view_);
+        }
+    });
     contentLayout->addWidget(view_stack_, 1);
 
     bodyRow->addWidget(content_pane_, 1);
@@ -137,6 +144,8 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
     // Navigation wiring
     connect(now_playing_bar_, &NowPlayingBar::toggleQueueRequested, queue_drawer_,
             &QueueDrawer::toggle);
+    connect(now_playing_bar_, &NowPlayingBar::toggleLyricsRequested, this,
+            &MainWindow::toggleLyricsView);
 
     connect(sidebar_, &Sidebar::viewRequested, this, [this](const QString& view) {
         if (view == QStringLiteral("search")) {
@@ -222,6 +231,10 @@ void MainWindow::setupShortcuts() {
     addShortcut(QStringLiteral("M"), [this]() {
         if (isTextInputActive()) return;
         if (player_) player_->setMuted(!player_->muted());
+    });
+    addShortcut(QStringLiteral("L"), [this]() {
+        if (isTextInputActive()) return;
+        toggleLyricsView();
     });
     addShortcut(QStringLiteral("Ctrl+Q"), [this]() {
         quitting_ = true;
@@ -379,6 +392,15 @@ void MainWindow::goForward() {
     if (nav_index_ + 1 >= nav_history_.size()) return;
     ++nav_index_;
     applyNav(nav_history_[nav_index_]);
+}
+
+void MainWindow::toggleLyricsView() {
+    if (view_stack_->currentWidget() == lyrics_view_) {
+        view_stack_->setCurrentWidget(pre_lyrics_view_ ? pre_lyrics_view_ : track_table_view_);
+    } else {
+        pre_lyrics_view_ = view_stack_->currentWidget();
+        view_stack_->setCurrentWidget(lyrics_view_);
+    }
 }
 
 void MainWindow::updateNavButtons() {

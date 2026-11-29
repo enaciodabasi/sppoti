@@ -10,6 +10,7 @@ set(SPPOTI_CORE_TESTS
     library_db_test
     image_cache_test
     oauth_test
+    lrclib_client_test
     spotify_api_test
     soloist_backend_test
     app_service_test

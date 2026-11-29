@@ -7,6 +7,8 @@
 #include <unordered_set>
 #include <utility>
 
+#include "core/api/lrclib_client.hpp"
+
 namespace sppoti::core {
 namespace {
 
@@ -106,6 +108,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,uri TEXT NOT NULL UNIQUE,title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,duration_ms INTEGER NOT NULL,art_url TEXT,added_at TEXT,raw_json TEXT);
 CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner TEXT NOT NULL,art_url TEXT,snapshot_id TEXT,track_count INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,position INTEGER NOT NULL,track_id TEXT NOT NULL,PRIMARY KEY(playlist_id,position),FOREIGN KEY(playlist_id)REFERENCES playlists(id)ON DELETE CASCADE,FOREIGN KEY(track_id)REFERENCES tracks(id));
+CREATE TABLE IF NOT EXISTS lyrics_cache(track_id TEXT PRIMARY KEY,synced_lrc TEXT NOT NULL,plain_lyrics TEXT NOT NULL,instrumental INTEGER NOT NULL,not_found INTEGER NOT NULL,fetched_at INTEGER NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(title,artist,album,content='tracks',content_rowid='rowid',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS tracks_ai AFTER INSERT ON tracks BEGIN INSERT INTO tracks_fts(rowid,title,artist,album)VALUES(new.rowid,new.title,new.artist,new.album);END;
 CREATE TRIGGER IF NOT EXISTS tracks_ad AFTER DELETE ON tracks BEGIN INSERT INTO tracks_fts(tracks_fts,rowid,title,artist,album)VALUES('delete',old.rowid,old.title,old.artist,old.album);END;
@@ -308,6 +311,48 @@ Res<std::vector<Track>> LibraryDb::search_tracks_fts(std::string_view query, siz
                        "title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE ? "
                        "ESCAPE '\\' LIMIT ?;",
                        pat, pat, pat, limit);
+}
+
+Res<void> LibraryDb::save_lyrics(const Lyrics& lyrics) {
+    if (lyrics.track_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    auto s =
+        prep_bind(db_,
+                  "INSERT INTO lyrics_cache(track_id,synced_lrc,plain_lyrics,instrumental,"
+                  "not_found,fetched_at)VALUES(?,?,?,?,?,unixepoch())ON CONFLICT(track_id)DO "
+                  "UPDATE SET synced_lrc=excluded.synced_lrc,plain_lyrics=excluded.plain_lyrics,"
+                  "instrumental=excluded.instrumental,not_found=excluded.not_found,"
+                  "fetched_at=excluded.fetched_at;",
+                  lyrics.track_id, lyrics.synced_lrc, lyrics.plain,
+                  static_cast<uint32_t>(lyrics.instrumental ? 1 : 0),
+                  static_cast<uint32_t>(lyrics.not_found ? 1 : 0));
+    if (!s) return std::unexpected(s.error());
+    return sqlite3_step(s->get()) == SQLITE_DONE ? Res<void>{} : std::unexpected(err_of(db_));
+}
+
+Res<std::optional<Lyrics>> LibraryDb::load_lyrics(std::string_view track_id) const {
+    if (track_id.empty()) return std::optional<Lyrics>{};
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(db_,
+                       "SELECT synced_lrc,plain_lyrics,instrumental,not_found FROM lyrics_cache "
+                       "WHERE track_id=?;",
+                       track_id);
+    if (!s) return std::unexpected(s.error());
+    int rc = sqlite3_step(s->get());
+    if (rc == SQLITE_ROW) {
+        Lyrics out;
+        out.track_id = std::string(track_id);
+        out.synced_lrc = col(s->get(), 0);
+        out.plain = col(s->get(), 1);
+        out.instrumental = (sqlite3_column_int64(s->get(), 2) != 0);
+        out.not_found = (sqlite3_column_int64(s->get(), 3) != 0);
+        if (!out.synced_lrc.empty()) {
+            out.synced = LrclibClient::parse_lrc(out.synced_lrc);
+        }
+        return std::optional<Lyrics>{std::move(out)};
+    }
+    return rc == SQLITE_DONE ? Res<std::optional<Lyrics>>(std::nullopt)
+                             : std::unexpected(err_of(db_));
 }
 
 }  // namespace sppoti::core

@@ -43,6 +43,15 @@ public:
     int repeatMode() const noexcept { return repeat_mode_; }
     QColor accentColor() const noexcept { return accent_color_; }
     QString errorBanner() const { return error_banner_; }
+    const std::optional<sppoti::core::Lyrics>& currentLyrics() const noexcept {
+        return current_lyrics_;
+    }
+    bool loadingLyrics() const noexcept { return loading_lyrics_; }
+
+    void setHighPrecisionPosition(bool enabled);
+    Q_INVOKABLE void fetchLyrics() {
+        if (app_service_) app_service_->fetchLyricsForCurrentTrack();
+    }
 
     Q_INVOKABLE void togglePlayPause() {
         if (app_service_) app_service_->togglePlayPause();
@@ -86,6 +95,7 @@ signals:
     void repeatModeChanged();
     void accentColorChanged();
     void errorBannerChanged();
+    void lyricsChanged();
 
 private:
     void applySnapshot(const sppoti::core::StateSnapshot& snapshot);
@@ -99,6 +109,8 @@ private:
     float volume_{1.0f};
     QColor accent_color_{30, 215, 96};
     QString error_banner_{};
+    std::optional<sppoti::core::Lyrics> current_lyrics_{};
+    bool loading_lyrics_{false};
     QTimer position_timer_;
     QElapsedTimer elapsed_timer_;
 };

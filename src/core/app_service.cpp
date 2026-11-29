@@ -34,6 +34,7 @@ AppService::AppService(AppServiceDeps deps)
         deps.secret_store ? std::move(deps.secret_store) : std::make_shared<LibsecretStore>();
     oauth_ = std::make_shared<OAuthClient>(http_client_, secret_store_);
     spotify_api_ = std::make_unique<SpotifyApi>(http_client_, oauth_);
+    lrclib_client_ = std::make_unique<LrclibClient>(http_client_);
 
     auto fetch_img = [http = http_client_](
                          std::string_view url) -> std::expected<std::vector<uint8_t>, AppError> {
@@ -471,6 +472,79 @@ void AppService::toggleLikeTrack(std::string track_id) {
             }
             set_error(res.error(), [this, track_id]() { toggleLikeTrack(track_id); });
         }
+    });
+}
+
+void AppService::fetchLyricsForCurrentTrack() {
+    Track track;
+    {
+        std::lock_guard lock(mutex_);
+        if (!snapshot_.playback.current_track) {
+            if (snapshot_.current_lyrics || snapshot_.loading_lyrics) {
+                snapshot_.current_lyrics.reset();
+                snapshot_.loading_lyrics = false;
+                // notify below
+            } else {
+                return;
+            }
+        } else {
+            track = *snapshot_.playback.current_track;
+            if (snapshot_.current_lyrics && snapshot_.current_lyrics->track_id == track.id &&
+                !snapshot_.loading_lyrics) {
+                return;
+            }
+        }
+    }
+
+    if (track.id.empty() && track.title.empty()) {
+        notify_observers();
+        return;
+    }
+
+    if (db_ && !track.id.empty()) {
+        auto cached = db_->load_lyrics(track.id);
+        if (cached && cached->has_value()) {
+            {
+                std::lock_guard lock(mutex_);
+                if (snapshot_.playback.current_track &&
+                    snapshot_.playback.current_track->id == track.id) {
+                    snapshot_.current_lyrics = std::move(**cached);
+                    snapshot_.loading_lyrics = false;
+                }
+            }
+            notify_observers();
+            return;
+        }
+    }
+
+    {
+        std::lock_guard lock(mutex_);
+        snapshot_.loading_lyrics = true;
+        snapshot_.current_lyrics.reset();
+    }
+    notify_observers();
+
+    enqueue_task([this, track = std::move(track)]() {
+        auto res = lrclib_client_->fetch_lyrics(track);
+        Lyrics out;
+        if (res) {
+            out = std::move(*res);
+            if (db_ && !out.track_id.empty()) {
+                db_->save_lyrics(out);
+            }
+        } else {
+            out.track_id = track.id;
+            out.not_found = true;
+        }
+        {
+            std::lock_guard lock(mutex_);
+            if (snapshot_.playback.current_track &&
+                snapshot_.playback.current_track->id == track.id) {
+                snapshot_.current_lyrics = std::move(out);
+                snapshot_.loading_lyrics = false;
+            }
+        }
+        notify_observers();
     });
 }
 

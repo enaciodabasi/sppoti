@@ -177,6 +177,16 @@ QPixmap renderGlyph(Glyph glyph, const QSize& size, const QColor& color, qreal d
             p.drawPath(ba);
             break;
         }
+        case Glyph::Lyrics: {
+            p.scale(w / 16.0, h / 16.0);
+            p.setPen(strokePen(1.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(5.5, 2.0, 5.0, 7.5), 2.5, 2.5);
+            p.drawArc(QRectF(3.5, 5.5, 9.0, 6.5), 180 * 16, 180 * 16);
+            p.drawLine(QPointF(8.0, 12.0), QPointF(8.0, 14.2));
+            p.drawLine(QPointF(5.5, 14.2), QPointF(10.5, 14.2));
+            break;
+        }
         case Glyph::Queue: {
             p.scale(w / 16.0, h / 16.0);
             p.setPen(strokePen(1.6));

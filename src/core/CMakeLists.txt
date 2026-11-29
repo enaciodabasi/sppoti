@@ -19,6 +19,7 @@ add_library(sppoti_core STATIC
     auth/libsecret_store.cpp
     auth/oauth_client.cpp
     api/curl_http_client.cpp
+    api/lrclib_client.cpp
     api/spotify_api.cpp
     app_service.cpp
 )

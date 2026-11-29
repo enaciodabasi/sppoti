@@ -21,9 +21,11 @@ public:
                            QWidget* parent = nullptr);
 
     QColor animatedAccentColor() const noexcept { return animated_accent_; }
+    void setLyricsActive(bool active);
 
 signals:
     void toggleQueueRequested();
+    void toggleLyricsRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -60,9 +62,11 @@ private:
     ScrubSlider* seek_slider_{nullptr};
     QLabel* dur_label_{nullptr};
 
+    QPushButton* lyrics_btn_{nullptr};
     QPushButton* queue_btn_{nullptr};
     QPushButton* mute_btn_{nullptr};
     ScrubSlider* volume_slider_{nullptr};
+    bool lyrics_active_{false};
 };
 
 }  // namespace sppoti::app

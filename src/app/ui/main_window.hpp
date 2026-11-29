@@ -16,6 +16,7 @@
 #include "app/models/player_bridge.hpp"
 #include "app/ui/error_banner.hpp"
 #include "app/ui/login_overlay.hpp"
+#include "app/ui/lyrics_view.hpp"
 #include "app/ui/now_playing_bar.hpp"
 #include "app/ui/queue_drawer.hpp"
 #include "app/ui/search_view.hpp"
@@ -70,6 +71,7 @@ private:
     void applyNav(const NavEntry& entry);
     void goBack();
     void goForward();
+    void toggleLyricsView();
     void updateNavButtons();
 
     PlayerBridge* player_{nullptr};
@@ -83,6 +85,8 @@ private:
     QStackedWidget* view_stack_{nullptr};
     TrackTableView* track_table_view_{nullptr};
     SearchView* search_view_{nullptr};
+    LyricsView* lyrics_view_{nullptr};
+    QWidget* pre_lyrics_view_{nullptr};
     QueueDrawer* queue_drawer_{nullptr};
     NowPlayingBar* now_playing_bar_{nullptr};
     ErrorBanner* error_banner_{nullptr};

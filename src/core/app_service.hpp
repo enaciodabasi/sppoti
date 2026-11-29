@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/api/http_client.hpp"
+#include "core/api/lrclib_client.hpp"
 #include "core/api/spotify_api.hpp"
 #include "core/audio/audio_engine.hpp"
 #include "core/audio/audio_output.hpp"
@@ -81,6 +82,7 @@ public:
     void enqueueTrack(Track track);
     void enqueueTrackByUri(std::string_view track_uri);
     void toggleLikeTrack(std::string track_id);
+    void fetchLyricsForCurrentTrack();
     void setVolume(float linear_0_to_1);
     void setMuted(bool muted);
     void setShuffle(bool enabled);
@@ -104,6 +106,7 @@ private:
     std::shared_ptr<ISecretStore> secret_store_;
     std::shared_ptr<OAuthClient> oauth_;
     std::unique_ptr<SpotifyApi> spotify_api_;
+    std::unique_ptr<LrclibClient> lrclib_client_;
     std::unique_ptr<IPlaybackBackend> playback_backend_;
     PlaybackController playback_controller_;
     std::optional<LibraryDb> db_;
