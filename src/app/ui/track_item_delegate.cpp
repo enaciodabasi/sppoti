@@ -68,7 +68,8 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const bool isPlaying = index.data(TrackListModel::IsPlayingRole).toBool();
     const bool isLiked = index.data(TrackListModel::IsLikedRole).toBool();
 
-    const auto drawArt = [&](const QRect& artRect, const QSize& reqSize) {
+    const auto drawArt = [&](const QRect& artRect) {
+        const QSize reqSize = artRect.size() * 2;
         if (art_loader_) {
             if (!artUrl.isEmpty() && art_loader_->cachedPixmap(artUrl, reqSize).isNull()) {
                 art_loader_->requestImage(artUrl, reqSize);
@@ -88,7 +89,7 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
 
     if (mode_ == Mode::Queue) {
         const QRect artRect(rect.left() + 12, rect.center().y() - 15, 30, 30);
-        drawArt(artRect, QSize(64, 64));
+        drawArt(artRect);
 
         const int textX = artRect.right() + 10;
         const int textW = std::max(0, rect.right() - textX - 12);
@@ -123,7 +124,7 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         x += 32 + 12;
 
         const QRect artRect(x, rect.center().y() - 19, 38, 38);
-        drawArt(artRect, QSize(76, 76));
+        drawArt(artRect);
         x += 38 + 12;
 
         const int titleColW = std::max(80, static_cast<int>(totalW * 0.45) - 50);
@@ -154,7 +155,7 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     } else {
         // SearchCompact
         const QRect artRect(x, rect.center().y() - 17, 34, 34);
-        drawArt(artRect, QSize(68, 68));
+        drawArt(artRect);
         x += 34 + 12;
 
         const QRect heartRect = heartButtonRect(rect);
