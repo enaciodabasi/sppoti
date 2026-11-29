@@ -127,6 +127,14 @@ void SpotifyApi::set_sleep_fn(std::function<void(std::chrono::milliseconds)> sle
     sleep_fn_ = std::move(sleep_fn);
 }
 
+void SpotifyApi::cancel() {
+    {
+        std::lock_guard lock(cancel_mutex_);
+        cancelled_.store(true, std::memory_order_release);
+    }
+    cancel_cv_.notify_all();
+}
+
 std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest req) {
     auto token = oauth_->get_access_token();
     if (!token) return std::unexpected(token.error());
@@ -189,6 +197,14 @@ std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest re
                 }
             }
             const long raw_retry_after = retry_after_sec;
+            if (raw_retry_after > 120) {
+                std::cerr << "[spotify_api] HTTP 429 long quota window (" << raw_retry_after
+                          << "s) for " << req.url << "; failing fast\n";
+                return std::unexpected(AppError{429,
+                                                "Spotify API rate limited (retry after " +
+                                                    std::to_string(raw_retry_after / 60) + "m)",
+                                                true});
+            }
             if (retry_after_sec <= 0) retry_after_sec = 1;
             if (retry_after_sec > 30) retry_after_sec = 30;
             std::cerr << "[spotify_api] HTTP 429 rate limited (" << req.url
@@ -196,10 +212,19 @@ std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest re
                       << "s (attempt " << retry_429_count << "/" << kMax429Retries << ")\n";
 
             auto delay = std::chrono::milliseconds(retry_after_sec * 1000);
-            if (sleep_fn_)
+            if (sleep_fn_) {
                 sleep_fn_(delay);
-            else
-                std::this_thread::sleep_for(delay);
+            } else {
+                std::unique_lock lock(cancel_mutex_);
+                if (cancel_cv_.wait_for(lock, delay, [this]() {
+                        return cancelled_.load(std::memory_order_acquire);
+                    })) {
+                    return std::unexpected(AppError{-1, "Request cancelled", false});
+                }
+            }
+            if (cancelled_.load(std::memory_order_acquire)) {
+                return std::unexpected(AppError{-1, "Request cancelled", false});
+            }
             continue;
         }
 

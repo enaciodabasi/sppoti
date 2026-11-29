@@ -144,6 +144,7 @@ AppService::AppService(AppServiceDeps deps)
 }
 
 AppService::~AppService() {
+    if (spotify_api_) spotify_api_->cancel();
     {
         std::lock_guard lock(queue_mutex_);
         stop_worker_.store(true);

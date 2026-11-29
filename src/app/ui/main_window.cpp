@@ -307,10 +307,6 @@ void MainWindow::saveUiState() {
     if (queue_drawer_) {
         settings.setValue(QStringLiteral("ui/queueOpen"), queue_drawer_->isOpen());
     }
-    if (player_) {
-        settings.setValue(QStringLiteral("audio/volume"), static_cast<double>(player_->volume()));
-        settings.setValue(QStringLiteral("audio/muted"), player_->muted());
-    }
 }
 
 void MainWindow::restoreUiState() {
@@ -327,26 +323,14 @@ void MainWindow::restoreUiState() {
             queue_drawer_->hide();
         }
     }
-    if (player_) {
-        if (settings.contains(QStringLiteral("audio/volume"))) {
-            const float vol =
-                static_cast<float>(settings.value(QStringLiteral("audio/volume"), 1.0).toDouble());
-            player_->setVolume(std::clamp(vol, 0.0f, 1.0f));
-        }
-        if (settings.contains(QStringLiteral("audio/muted"))) {
-            player_->setMuted(settings.value(QStringLiteral("audio/muted"), false).toBool());
-        }
-    }
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     saveUiState();
-    if (!quitting_ && tray_icon_ && tray_icon_->isVisible()) {
-        hide();
-        event->ignore();
-        return;
-    }
-    QWidget::closeEvent(event);
+    quitting_ = true;
+    if (tray_icon_) tray_icon_->hide();
+    event->accept();
+    QApplication::quit();
 }
 
 bool MainWindow::isTextInputActive() const {

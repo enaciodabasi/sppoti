@@ -1,9 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +40,7 @@ public:
     std::expected<void, AppError> remove_saved_track(std::string_view track_id);
 
     void set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn);
+    void cancel();
 
 private:
     std::expected<HttpResponse, AppError> send_with_retry(HttpRequest req);
@@ -47,6 +51,9 @@ private:
     std::shared_ptr<IHttpClient> http_;
     std::shared_ptr<OAuthClient> oauth_;
     std::function<void(std::chrono::milliseconds)> sleep_fn_;
+    std::atomic<bool> cancelled_{false};
+    std::mutex cancel_mutex_;
+    std::condition_variable cancel_cv_;
 };
 
 }  // namespace sppoti::core

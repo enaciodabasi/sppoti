@@ -118,6 +118,7 @@ int main(int argc, char* argv[]) {
 
     sppoti::app::SingleInstanceGuard single_instance("sppoti");
     if (single_instance.tryActivateExisting()) {
+        std::cerr << "[sppoti] Existing instance detected; raising window.\n";
         return 0;
     }
     single_instance.startListening();
@@ -189,16 +190,26 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (!tcp_port_open(target_host, target_port) && !soloist_api_key.empty()) {
+        if (!tcp_port_open(target_host, target_port)) {
             const char* env_bin = std::getenv("SPPOTI_SOLOIST_BIN");
             const std::string env_bin_str = (env_bin && *env_bin) ? std::string(env_bin) : "";
             const QString sys_found = QStandardPaths::findExecutable(QStringLiteral("soloist"));
+            fs::path sys_bin = sys_found.isEmpty() ? fs::path{} : fs::path(sys_found.toStdString());
+            if (sys_bin.empty()) {
+                for (const fs::path& cand :
+                     {fs::path("/usr/local/bin/soloist"), home / ".local" / "bin" / "soloist",
+                      fs::path("/usr/bin/soloist")}) {
+                    if (fs::is_regular_file(cand, ec)) {
+                        sys_bin = cand;
+                        break;
+                    }
+                }
+            }
             const fs::path managed_bin = sppoti::app::SoloistUpdater::managedBinaryPath(app_data);
             const std::string dl_url = sppoti::app::SoloistUpdater::downloadUrlForCurrentArch();
 
-            fs::path bin_path = sppoti::app::SoloistUpdater::resolveBinary(
-                app_data, env_bin_str,
-                sys_found.isEmpty() ? fs::path{} : fs::path(sys_found.toStdString()));
+            fs::path bin_path =
+                sppoti::app::SoloistUpdater::resolveBinary(app_data, env_bin_str, sys_bin);
 
             auto download_latest = [&]() -> bool {
                 std::cerr << "[soloist] Downloading latest Soloist build from " << dl_url
@@ -222,12 +233,16 @@ int main(int argc, char* argv[]) {
 
             const QString ws_arg =
                 QString::fromStdString(target_host + ":" + std::to_string(target_port));
-            const QStringList soloist_args = {
-                QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
-                QStringLiteral("--api-key"),     QString::fromStdString(soloist_api_key),
-                QStringLiteral("--ws"),          ws_arg};
+            QStringList soloist_args = {QStringLiteral("--device-name"), QStringLiteral("Sppoti"),
+                                        QStringLiteral("--ws"), ws_arg};
+            if (!soloist_api_key.empty()) {
+                soloist_args << QStringLiteral("--api-key")
+                             << QString::fromStdString(soloist_api_key);
+            }
 
             auto launch_soloist = [&]() -> int {
+                std::cerr << "[soloist] Launching " << bin_path.string() << " on "
+                          << ws_arg.toStdString() << '\n';
                 soloist_proc = std::make_unique<QProcess>();
                 soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
                 soloist_proc->start(QString::fromStdString(bin_path.string()), soloist_args);
@@ -240,6 +255,7 @@ int main(int argc, char* argv[]) {
                 for (int i = 0; i < 60 && !tcp_port_open(target_host, target_port); ++i) {
                     if (soloist_proc->waitForFinished(50)) {
                         const int code = soloist_proc->exitCode();
+                        std::cerr << "[soloist] Exited early with code " << code << '\n';
                         soloist_proc.reset();
                         return code;
                     }
