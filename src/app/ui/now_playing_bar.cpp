@@ -157,6 +157,13 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, LibraryBridge* library,
     rightLayout->setSpacing(8);
     rightLayout->addStretch();
 
+    lyrics_btn_ = makeIconButton(30, rightWidget);
+    lyrics_btn_->setObjectName(QStringLiteral("lyricsButton"));
+    lyrics_btn_->setToolTip(QStringLiteral("Lyrics (L)"));
+    lyrics_btn_->setIcon(
+        icons::makeIcon(icons::Glyph::Lyrics, QSize(16, 16), theme::kTextSecondary));
+    lyrics_btn_->setIconSize(QSize(16, 16));
+
     queue_btn_ = makeIconButton(30, rightWidget);
     queue_btn_->setIcon(icons::makeIcon(icons::Glyph::Queue, QSize(16, 16), theme::kTextSecondary));
     queue_btn_->setIconSize(QSize(16, 16));
@@ -167,6 +174,7 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, LibraryBridge* library,
     volume_slider_ = new ScrubSlider(rightWidget);
     volume_slider_->setFixedWidth(96);
 
+    rightLayout->addWidget(lyrics_btn_);
     rightLayout->addWidget(queue_btn_);
     rightLayout->addWidget(mute_btn_);
     rightLayout->addWidget(volume_slider_);
@@ -189,6 +197,7 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, LibraryBridge* library,
     connect(repeat_btn_, &QPushButton::clicked, this, [this]() {
         if (player_) player_->cycleRepeat();
     });
+    connect(lyrics_btn_, &QPushButton::clicked, this, &NowPlayingBar::toggleLyricsRequested);
     connect(queue_btn_, &QPushButton::clicked, this, &NowPlayingBar::toggleQueueRequested);
     connect(mute_btn_, &QPushButton::clicked, this, [this]() {
         if (player_) player_->setMuted(!player_->muted());
@@ -256,6 +265,15 @@ void NowPlayingBar::animateAccentTo(const QColor& target) {
     accent_anim_->setStartValue(animated_accent_);
     accent_anim_->setEndValue(target);
     accent_anim_->start();
+}
+
+void NowPlayingBar::setLyricsActive(bool active) {
+    if (lyrics_active_ == active) return;
+    lyrics_active_ = active;
+    if (lyrics_btn_) {
+        lyrics_btn_->setIcon(icons::makeIcon(icons::Glyph::Lyrics, QSize(16, 16),
+                                             active ? theme::kAccent : theme::kTextSecondary));
+    }
 }
 
 void NowPlayingBar::updateTrackInfo() {

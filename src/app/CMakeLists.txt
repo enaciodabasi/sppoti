@@ -29,6 +29,7 @@ add_library(sppoti_ui STATIC
     ui/sidebar.cpp
     ui/track_table_view.cpp
     ui/search_view.cpp
+    ui/lyrics_view.cpp
     ui/now_playing_bar.cpp
     ui/queue_drawer.cpp
     ui/error_banner.cpp

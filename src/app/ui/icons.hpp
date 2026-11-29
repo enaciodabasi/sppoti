@@ -19,6 +19,7 @@ enum class Glyph {
     Pause,
     Next,
     Repeat,
+    Lyrics,
     Queue,
     VolumeOn,
     VolumeMuted,

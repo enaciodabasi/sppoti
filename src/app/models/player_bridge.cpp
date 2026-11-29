@@ -115,6 +115,12 @@ void PlayerBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         emit errorBannerChanged();
     }
 
+    if (loading_lyrics_ != snap.loading_lyrics || current_lyrics_ != snap.current_lyrics) {
+        loading_lyrics_ = snap.loading_lyrics;
+        current_lyrics_ = snap.current_lyrics;
+        emit lyricsChanged();
+    }
+
     const bool has_tr = snap.playback.current_track.has_value();
     const std::string new_art = has_tr ? snap.playback.current_track->art_url : "";
     if (has_tr) {
@@ -181,6 +187,13 @@ void PlayerBridge::setAccentColor(const QColor& color) {
     if (accent_color_ != color) {
         accent_color_ = color;
         emit accentColorChanged();
+    }
+}
+
+void PlayerBridge::setHighPrecisionPosition(bool enabled) {
+    const int next_ms = enabled ? 200 : 1000;
+    if (position_timer_.interval() != next_ms) {
+        position_timer_.setInterval(next_ms);
     }
 }
 

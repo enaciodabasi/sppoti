@@ -37,6 +37,8 @@ public:
     std::expected<std::vector<Track>, AppError> load_playlist_tracks(std::string_view pid) const;
     std::expected<std::vector<Track>, AppError> search_tracks_fts(std::string_view query,
                                                                   size_t limit = 100) const;
+    std::expected<void, AppError> save_lyrics(const Lyrics& lyrics);
+    std::expected<std::optional<Lyrics>, AppError> load_lyrics(std::string_view track_id) const;
 
 private:
     explicit LibraryDb(sqlite3* db) noexcept : db_(db) {}

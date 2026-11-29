@@ -72,10 +72,27 @@ struct SearchResults {
     bool operator==(const SearchResults&) const = default;
 };
 
+struct LyricLine {
+    uint32_t time_ms{0};
+    std::string text{};
+    bool operator==(const LyricLine&) const = default;
+};
+
+struct Lyrics {
+    std::string track_id{};
+    std::string synced_lrc{};
+    std::vector<LyricLine> synced{};
+    std::string plain{};
+    bool instrumental{false};
+    bool not_found{false};
+    bool operator==(const Lyrics&) const = default;
+};
+
 struct StateSnapshot {
     bool authenticated{false};
     bool syncing{false};
     bool loading_view{false};
+    bool loading_lyrics{false};
     std::string user_display_name{};
     std::vector<Playlist> playlists{};
     std::vector<std::string> liked_track_ids{};
@@ -88,6 +105,7 @@ struct StateSnapshot {
     PlaybackState playback{};
     QueueState queue{};
     SearchResults search_results{};
+    std::optional<Lyrics> current_lyrics{};
     std::optional<AppError> error{};
     bool operator==(const StateSnapshot&) const = default;
 };
