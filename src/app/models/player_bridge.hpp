@@ -83,6 +83,20 @@ public:
     Q_INVOKABLE void setAccentColor(const QColor& color);
     Q_INVOKABLE void playTrack(const QString& trackUri, const QVariantList& contextTracks = {},
                                int startIndex = 0);
+    Q_INVOKABLE void playQueueIndex(int index) {
+        if (app_service_ && index >= 0) app_service_->playQueueIndex(static_cast<size_t>(index));
+    }
+    Q_INVOKABLE void removeQueueItem(int index) {
+        if (app_service_ && index >= 0) app_service_->removeQueueItem(static_cast<size_t>(index));
+    }
+    Q_INVOKABLE void moveQueueItem(int from, int to) {
+        if (app_service_ && from >= 0 && to >= 0) {
+            app_service_->moveQueueItem(static_cast<size_t>(from), static_cast<size_t>(to));
+        }
+    }
+    Q_INVOKABLE void clearQueue() {
+        if (app_service_) app_service_->clearQueue();
+    }
 
 signals:
     void playingChanged();

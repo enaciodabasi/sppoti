@@ -131,6 +131,8 @@ void PlayerBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
                       {"artist", QString::fromStdString(t.artist)},
                       {"album", QString::fromStdString(t.album)},
                       {"artUrl", QString::fromStdString(t.art_url)},
+                      {"albumId", QString::fromStdString(t.album_id)},
+                      {"artistId", QString::fromStdString(t.artist_id)},
                       {"durationMs", static_cast<qulonglong>(t.duration_ms)}};
         if (current_track_ != m) {
             current_track_ = std::move(m);

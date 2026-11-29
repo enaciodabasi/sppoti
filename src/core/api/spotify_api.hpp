@@ -38,6 +38,13 @@ public:
     std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 10);
     std::expected<void, AppError> save_track(std::string_view track_id);
     std::expected<void, AppError> remove_saved_track(std::string_view track_id);
+    std::expected<std::vector<Album>, AppError> get_saved_albums(uint32_t limit = 50);
+    std::expected<std::vector<Artist>, AppError> get_followed_artists(uint32_t limit = 50);
+    std::expected<Playlist, AppError> create_playlist(std::string_view name);
+    std::expected<void, AppError> add_track_to_playlist(std::string_view playlist_id,
+                                                        std::string_view track_uri);
+    std::expected<void, AppError> remove_track_from_playlist(std::string_view playlist_id,
+                                                             std::string_view track_uri);
 
     void set_sleep_fn(std::function<void(std::chrono::milliseconds)> sleep_fn);
     void cancel();

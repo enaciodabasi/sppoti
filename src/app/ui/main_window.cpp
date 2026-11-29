@@ -114,12 +114,16 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
     contentLayout->addLayout(navBar);
 
     view_stack_ = new QStackedWidget(content_pane_);
+    home_view_ = new HomeView(library_, player_, art_loader_, view_stack_);
     track_table_view_ = new TrackTableView(library_, player_, art_loader_, view_stack_);
     search_view_ = new SearchView(library_, player_, art_loader_, view_stack_);
     lyrics_view_ = new LyricsView(player_, view_stack_);
+    view_stack_->addWidget(home_view_);
     view_stack_->addWidget(track_table_view_);
     view_stack_->addWidget(search_view_);
     view_stack_->addWidget(lyrics_view_);
+    view_stack_->setCurrentWidget(home_view_);
+    sidebar_->setNavigationState(QStringLiteral("home"), QString{});
     connect(view_stack_, &QStackedWidget::currentChanged, this, [this]() {
         if (now_playing_bar_) {
             now_playing_bar_->setLyricsActive(view_stack_->currentWidget() == lyrics_view_);
@@ -129,7 +133,7 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
 
     bodyRow->addWidget(content_pane_, 1);
 
-    queue_drawer_ = new QueueDrawer(library_, art_loader_, this);
+    queue_drawer_ = new QueueDrawer(library_, player_, art_loader_, this);
     bodyRow->addWidget(queue_drawer_);
 
     outerLayout->addLayout(bodyRow, 1);
@@ -146,6 +150,24 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
             &QueueDrawer::toggle);
     connect(now_playing_bar_, &NowPlayingBar::toggleLyricsRequested, this,
             &MainWindow::toggleLyricsView);
+    connect(now_playing_bar_, &NowPlayingBar::artistClicked, this,
+            [this](const QVariantMap& artistData) {
+                const QString id = artistData.value(QStringLiteral("id")).toString();
+                if (!id.isEmpty() && library_) {
+                    sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+                    track_table_view_->setActivePlaylistId(QString{});
+                    view_stack_->setCurrentWidget(track_table_view_);
+                    library_->openArtist(artistData);
+                    pushNav(NavEntry{QStringLiteral("artist"), {}, artistData});
+                } else {
+                    const QString name = artistData.value(QStringLiteral("name")).toString();
+                    sidebar_->setNavigationState(QStringLiteral("search"),
+                                                 sidebar_->activePlaylistId());
+                    view_stack_->setCurrentWidget(search_view_);
+                    pushNav(NavEntry{QStringLiteral("search"), {}, {}});
+                    search_view_->searchFor(name);
+                }
+            });
 
     connect(sidebar_, &Sidebar::viewRequested, this, [this](const QString& view) {
         if (view == QStringLiteral("search")) {
@@ -153,20 +175,57 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
             pushNav(NavEntry{QStringLiteral("search"), {}, {}});
             search_view_->focusSearch();
         } else {
-            view_stack_->setCurrentWidget(track_table_view_);
+            view_stack_->setCurrentWidget(home_view_);
             pushNav(NavEntry{QStringLiteral("home"), {}, {}});
         }
     });
 
     connect(sidebar_, &Sidebar::playlistSelected, this, [this](const QString& plId) {
+        track_table_view_->setActivePlaylistId(plId);
         view_stack_->setCurrentWidget(track_table_view_);
         pushNav(NavEntry{QStringLiteral("playlist"), plId, {}});
+    });
+
+    connect(home_view_, &HomeView::likedSongsRequested, this, [this]() {
+        sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
+        view_stack_->setCurrentWidget(track_table_view_);
+        pushNav(NavEntry{QStringLiteral("liked"), {}, {}});
+    });
+
+    connect(home_view_, &HomeView::playlistOpened, this, [this](const QString& plId) {
+        sidebar_->setNavigationState(QStringLiteral("tracks"), plId);
+        track_table_view_->setActivePlaylistId(plId);
+        view_stack_->setCurrentWidget(track_table_view_);
+        pushNav(NavEntry{QStringLiteral("playlist"), plId, {}});
+    });
+
+    connect(home_view_, &HomeView::albumOpened, this, [this](const QVariantMap& albumData) {
+        sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
+        view_stack_->setCurrentWidget(track_table_view_);
+        pushNav(NavEntry{QStringLiteral("album"), {}, albumData});
+    });
+
+    connect(home_view_, &HomeView::artistOpened, this, [this](const QVariantMap& artistData) {
+        sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
+        view_stack_->setCurrentWidget(track_table_view_);
+        pushNav(NavEntry{QStringLiteral("artist"), {}, artistData});
     });
 
     connect(track_table_view_, &TrackTableView::albumOpened, this,
             [this](const QVariantMap& albumData) {
                 sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+                track_table_view_->setActivePlaylistId(QString{});
                 pushNav(NavEntry{QStringLiteral("album"), {}, albumData});
+            });
+
+    connect(track_table_view_, &TrackTableView::artistOpened, this,
+            [this](const QVariantMap& artistData) {
+                sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+                track_table_view_->setActivePlaylistId(QString{});
+                pushNav(NavEntry{QStringLiteral("artist"), {}, artistData});
             });
 
     connect(track_table_view_, &TrackTableView::searchQueryRequested, this,
@@ -180,12 +239,14 @@ MainWindow::MainWindow(PlayerBridge* player, LibraryBridge* library, ArtImageLoa
 
     connect(search_view_, &SearchView::albumOpened, this, [this](const QVariantMap& albumData) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
         view_stack_->setCurrentWidget(track_table_view_);
         pushNav(NavEntry{QStringLiteral("album"), {}, albumData});
     });
 
     connect(search_view_, &SearchView::artistOpened, this, [this](const QVariantMap& artistData) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
         view_stack_->setCurrentWidget(track_table_view_);
         pushNav(NavEntry{QStringLiteral("artist"), {}, artistData});
     });
@@ -211,6 +272,11 @@ void MainWindow::setupShortcuts() {
         view_stack_->setCurrentWidget(search_view_);
         pushNav(NavEntry{QStringLiteral("search"), {}, {}});
         search_view_->focusSearch();
+    });
+    addShortcut(QStringLiteral("Ctrl+F"), [this]() {
+        if (view_stack_->currentWidget() == track_table_view_) {
+            track_table_view_->openFilter();
+        }
     });
     addShortcut(QStringLiteral("Left"), [this]() {
         if (isTextInputActive()) return;
@@ -360,7 +426,11 @@ void MainWindow::pushNav(const NavEntry& entry) {
 
 void MainWindow::applyNav(const NavEntry& entry) {
     if (entry.type == QStringLiteral("home")) {
+        sidebar_->setNavigationState(QStringLiteral("home"), QString{});
+        view_stack_->setCurrentWidget(home_view_);
+    } else if (entry.type == QStringLiteral("liked")) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
         view_stack_->setCurrentWidget(track_table_view_);
         if (library_) library_->openHome();
     } else if (entry.type == QStringLiteral("search")) {
@@ -368,14 +438,17 @@ void MainWindow::applyNav(const NavEntry& entry) {
         view_stack_->setCurrentWidget(search_view_);
     } else if (entry.type == QStringLiteral("playlist")) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), entry.id);
+        track_table_view_->setActivePlaylistId(entry.id);
         view_stack_->setCurrentWidget(track_table_view_);
         if (library_) library_->selectPlaylist(entry.id);
     } else if (entry.type == QStringLiteral("album")) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
         view_stack_->setCurrentWidget(track_table_view_);
         if (library_) library_->openAlbum(entry.data);
     } else if (entry.type == QStringLiteral("artist")) {
         sidebar_->setNavigationState(QStringLiteral("tracks"), QString{});
+        track_table_view_->setActivePlaylistId(QString{});
         view_stack_->setCurrentWidget(track_table_view_);
         if (library_) library_->openArtist(entry.data);
     }

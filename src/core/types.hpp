@@ -14,6 +14,7 @@ enum class PlaybackStatus : uint8_t { Stopped, Buffering, Playing, Paused, Error
 struct Track {
     std::string id{}, uri{}, title{}, artist{}, album{}, art_url{};
     uint32_t duration_ms{0};
+    std::string album_id{}, artist_id{};
     bool operator==(const Track&) const = default;
 };
 
@@ -96,6 +97,9 @@ struct StateSnapshot {
     std::string user_display_name{};
     std::vector<Playlist> playlists{};
     std::vector<std::string> liked_track_ids{};
+    std::vector<Track> recent_tracks{};
+    std::vector<Album> saved_albums{};
+    std::vector<Artist> followed_artists{};
     std::vector<Track> active_tracks{};
     std::vector<Album> active_albums{};
     std::string active_title{};

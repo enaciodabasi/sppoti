@@ -3,6 +3,7 @@
 #include <QEasingCurve>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -12,8 +13,9 @@
 
 namespace sppoti::app {
 
-QueueDrawer::QueueDrawer(LibraryBridge* library, ArtImageLoader* art_loader, QWidget* parent)
-    : QWidget(parent) {
+QueueDrawer::QueueDrawer(LibraryBridge* library, PlayerBridge* player, ArtImageLoader* art_loader,
+                         QWidget* parent)
+    : QWidget(parent), player_(player) {
     setObjectName(QStringLiteral("queueDrawer"));
     setMinimumWidth(0);
     setMaximumWidth(theme::kQueueWidth);
@@ -40,6 +42,18 @@ QueueDrawer::QueueDrawer(LibraryBridge* library, ArtImageLoader* art_loader, QWi
     headerLayout->addWidget(title);
     headerLayout->addStretch();
 
+    auto* clearBtn = new QPushButton(QStringLiteral("Clear"), header);
+    clearBtn->setFixedHeight(22);
+    clearBtn->setCursor(Qt::PointingHandCursor);
+    clearBtn->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; border: none; color: #B3B3B3; font-size: 11px; "
+        "padding: 0 6px; }"
+        "QPushButton:hover { color: #FFFFFF; }"));
+    connect(clearBtn, &QPushButton::clicked, this, [this]() {
+        if (player_) player_->clearQueue();
+    });
+    headerLayout->addWidget(clearBtn);
+
     auto* closeBtn = new QPushButton(QStringLiteral("✕"), header);
     closeBtn->setFixedSize(24, 24);
     closeBtn->setCursor(Qt::PointingHandCursor);
@@ -57,6 +71,7 @@ QueueDrawer::QueueDrawer(LibraryBridge* library, ArtImageLoader* art_loader, QWi
     queue_list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     queue_list_->setSelectionMode(QAbstractItemView::NoSelection);
     queue_list_->setMouseTracking(true);
+    queue_list_->setCursor(Qt::PointingHandCursor);
     queue_list_->setStyleSheet(
         QStringLiteral("QListView { background: transparent; border: none; }"));
 
@@ -65,6 +80,40 @@ QueueDrawer::QueueDrawer(LibraryBridge* library, ArtImageLoader* art_loader, QWi
     if (library) {
         queue_list_->setModel(qobject_cast<QAbstractItemModel*>(library->queueModel()));
     }
+    connect(queue_list_, &QListView::doubleClicked, this, [this](const QModelIndex& idx) {
+        if (player_ && idx.isValid()) player_->playQueueIndex(idx.row());
+    });
+    queue_list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(queue_list_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const QModelIndex idx = queue_list_->indexAt(pos);
+        if (!idx.isValid() || !player_) return;
+        const int row = idx.row();
+        const int count = queue_list_->model() ? queue_list_->model()->rowCount() : 0;
+
+        QMenu menu(this);
+        auto* playAct = menu.addAction(QStringLiteral("Play Now"));
+        menu.addSeparator();
+        QAction* upAct = row > 0 ? menu.addAction(QStringLiteral("Move Up")) : nullptr;
+        QAction* downAct =
+            (row + 1 < count) ? menu.addAction(QStringLiteral("Move Down")) : nullptr;
+        auto* removeAct = menu.addAction(QStringLiteral("Remove from Queue"));
+        menu.addSeparator();
+        auto* clearAct = menu.addAction(QStringLiteral("Clear Queue"));
+
+        QAction* chosen = menu.exec(queue_list_->viewport()->mapToGlobal(pos));
+        if (!chosen) return;
+        if (chosen == playAct) {
+            player_->playQueueIndex(row);
+        } else if (upAct && chosen == upAct) {
+            player_->moveQueueItem(row, row - 1);
+        } else if (downAct && chosen == downAct) {
+            player_->moveQueueItem(row, row + 1);
+        } else if (chosen == removeAct) {
+            player_->removeQueueItem(row);
+        } else if (chosen == clearAct) {
+            player_->clearQueue();
+        }
+    });
     if (art_loader) {
         connect(art_loader, &ArtImageLoader::imageLoaded, queue_list_->viewport(),
                 qOverload<>(&QWidget::update));

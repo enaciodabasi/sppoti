@@ -55,6 +55,42 @@ void PlaybackController::enqueue(Track track) {
     std::unique_lock l(mutex_);
     original_order_.push_back(track), queue_.items.push_back(std::move(track)), notify_locked(l);
 }
+void PlaybackController::jump_to_index(size_t index) {
+    std::unique_lock l(mutex_);
+    if (index < queue_.items.size()) {
+        queue_.current_index = index;
+        start_current_locked();
+    }
+    notify_locked(l);
+}
+void PlaybackController::remove_queue_item(size_t index) {
+    std::unique_lock l(mutex_);
+    if (index < queue_.items.size()) {
+        const auto removed_uri = queue_.items[index].uri;
+        queue_.items.erase(queue_.items.begin() + static_cast<ptrdiff_t>(index));
+        if (!queue_.shuffle) {
+            original_order_ = queue_.items;
+        } else {
+            std::erase_if(original_order_, [&](const Track& t) { return t.uri == removed_uri; });
+        }
+        if (queue_.items.empty()) {
+            queue_.current_index.reset();
+            playback_.status = Stopped;
+            playback_.position_ms = 0;
+            playback_.current_track.reset();
+        } else if (queue_.current_index) {
+            if (index < *queue_.current_index) {
+                --(*queue_.current_index);
+            } else if (index == *queue_.current_index) {
+                if (*queue_.current_index >= queue_.items.size()) {
+                    *queue_.current_index = queue_.items.size() - 1;
+                }
+                start_current_locked();
+            }
+        }
+    }
+    notify_locked(l);
+}
 void PlaybackController::move_queue_item(size_t from, size_t to) {
     std::unique_lock l(mutex_);
     if (from < queue_.items.size() && to < queue_.items.size() && from != to) {

@@ -31,6 +31,18 @@ QPixmap ArtImageLoader::cachedPixmap(const QString& url, const QSize& size) cons
     return {};
 }
 
+bool ArtImageLoader::hasCachedRoundedPixmap(const QString& url, const QSize& displaySize,
+                                            int radius) const {
+    if (url.isEmpty() || !displaySize.isValid()) return false;
+    const QString roundKey = QStringLiteral("rnd:%1x%2:r%3:%4")
+                                 .arg(displaySize.width())
+                                 .arg(displaySize.height())
+                                 .arg(radius)
+                                 .arg(url);
+    QPixmap dummy;
+    return QPixmapCache::find(roundKey, &dummy);
+}
+
 QPixmap ArtImageLoader::cachedRoundedPixmap(const QString& url, const QSize& displaySize,
                                             int radius, const QColor& fallbackBg) const {
     if (!displaySize.isValid() || displaySize.width() <= 0 || displaySize.height() <= 0) {
@@ -55,9 +67,11 @@ QPixmap ArtImageLoader::cachedRoundedPixmap(const QString& url, const QSize& dis
 
     QPixmap src;
     if (!url.isEmpty()) {
-        src = cachedPixmap(url, displaySize * 2);
+        src = cachedPixmap(url, displaySize);
         if (src.isNull()) {
-            // Return cached placeholder without caching under the URL key
+            src = cachedPixmap(url, displaySize * 2);
+        }
+        if (src.isNull()) {
             return cachedRoundedPixmap(QString{}, displaySize, radius, fallbackBg);
         }
     }
@@ -97,7 +111,7 @@ void ArtImageLoader::requestImage(const QString& url, const QSize& size) {
         return;
     }
 
-    if (in_flight_.contains(key)) return;
+    if (in_flight_.contains(key) || failed_keys_.contains(key)) return;
     if (!cache_) {
         emit imageFailed(url, target, QStringLiteral("Image cache unavailable"));
         return;
@@ -126,6 +140,10 @@ void ArtImageLoader::requestImage(const QString& url, const QSize& size) {
                 reader.setScaledSize(orig.scaled(target, Qt::KeepAspectRatioByExpanding));
             }
             decoded = reader.read();
+            if (!decoded.isNull() && decoded.size() != target) {
+                decoded = decoded.scaled(target, Qt::KeepAspectRatioByExpanding,
+                                         Qt::SmoothTransformation);
+            }
             if (decoded.isNull()) {
                 error = QStringLiteral("Failed to decode image data");
             }
@@ -144,6 +162,7 @@ void ArtImageLoader::requestImage(const QString& url, const QSize& size) {
                     QPixmapCache::insert(key, pm);
                     emit self->imageLoaded(url, target, pm);
                 } else {
+                    self->failed_keys_.insert(key);
                     emit self->imageFailed(url, target, error);
                 }
             },

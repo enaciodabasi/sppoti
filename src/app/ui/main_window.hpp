@@ -15,6 +15,7 @@
 #include "app/models/library_bridge.hpp"
 #include "app/models/player_bridge.hpp"
 #include "app/ui/error_banner.hpp"
+#include "app/ui/home_view.hpp"
 #include "app/ui/login_overlay.hpp"
 #include "app/ui/lyrics_view.hpp"
 #include "app/ui/now_playing_bar.hpp"
@@ -83,6 +84,7 @@ private:
     QPushButton* back_btn_{nullptr};
     QPushButton* forward_btn_{nullptr};
     QStackedWidget* view_stack_{nullptr};
+    HomeView* home_view_{nullptr};
     TrackTableView* track_table_view_{nullptr};
     SearchView* search_view_{nullptr};
     LyricsView* lyrics_view_{nullptr};

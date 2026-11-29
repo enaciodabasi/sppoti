@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 
+#include <array>
 #include <cctype>
 #include <memory>
 #include <unordered_set>
@@ -65,10 +66,20 @@ Res<std::vector<Track>> read_tracks(sqlite3* db, const char* sql, const A&... a)
     if (!s) return std::unexpected(s.error());
     std::vector<Track> out;
     int rc = SQLITE_OK;
-    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW)
-        out.push_back({col(s->get(), 0), col(s->get(), 1), col(s->get(), 2), col(s->get(), 3),
-                       col(s->get(), 4), col(s->get(), 5),
-                       uint32_t(sqlite3_column_int64(s->get(), 6))});
+    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW) {
+        Track t{col(s->get(), 0),
+                col(s->get(), 1),
+                col(s->get(), 2),
+                col(s->get(), 3),
+                col(s->get(), 4),
+                col(s->get(), 5),
+                uint32_t(sqlite3_column_int64(s->get(), 6))};
+        if (sqlite3_column_count(s->get()) >= 9) {
+            t.album_id = col(s->get(), 7);
+            t.artist_id = col(s->get(), 8);
+        }
+        out.push_back(std::move(t));
+    }
     return rc == SQLITE_DONE ? Res<std::vector<Track>>(std::move(out))
                              : std::unexpected(err_of(db));
 }
@@ -84,20 +95,32 @@ Res<void> in_tx(sqlite3* db, Fn&& fn) {
 }
 Res<void> upsert_tracks_tx(sqlite3* db, std::span<const Track> tracks, bool liked) {
     auto s = prep_bind(
-        db, liked ? "INSERT INTO tracks(id,uri,title,artist,album,duration_ms,art_url,added_at)"
-                    "VALUES(?,?,?,?,?,?,?,datetime('now'))"
-                    "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
-                    "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
-                    "art_url=excluded.art_url,added_at=COALESCE(tracks.added_at,excluded.added_at);"
-                  : "INSERT INTO tracks(id,uri,title,artist,album,duration_ms,art_url)"
-                    "VALUES(?,?,?,?,?,?,?)"
-                    "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
-                    "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
-                    "art_url=excluded.art_url;");
+        db,
+        liked
+            ? "INSERT INTO "
+              "tracks(id,uri,title,artist,album,duration_ms,art_url,album_id,artist_id,added_at)"
+              "VALUES(?,?,?,?,?,?,?,?,?,datetime('now'))"
+              "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
+              "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
+              "art_url=excluded.art_url,"
+              "album_id=CASE WHEN excluded.album_id!='' THEN excluded.album_id ELSE "
+              "tracks.album_id END,"
+              "artist_id=CASE WHEN excluded.artist_id!='' THEN excluded.artist_id ELSE "
+              "tracks.artist_id END,"
+              "added_at=COALESCE(tracks.added_at,excluded.added_at);"
+            : "INSERT INTO tracks(id,uri,title,artist,album,duration_ms,art_url,album_id,artist_id)"
+              "VALUES(?,?,?,?,?,?,?,?,?)"
+              "ON CONFLICT(id)DO UPDATE SET uri=excluded.uri,title=excluded.title,"
+              "artist=excluded.artist,album=excluded.album,duration_ms=excluded.duration_ms,"
+              "art_url=excluded.art_url,"
+              "album_id=CASE WHEN excluded.album_id!='' THEN excluded.album_id ELSE "
+              "tracks.album_id END,"
+              "artist_id=CASE WHEN excluded.artist_id!='' THEN excluded.artist_id ELSE "
+              "tracks.artist_id END;");
     if (!s) return std::unexpected(s.error());
     for (const auto& t : tracks)
         if (auto r = step(db, s->get(), t.id, t.uri, t.title, t.artist, t.album, t.duration_ms,
-                          t.art_url);
+                          t.art_url, t.album_id, t.artist_id);
             !r)
             return r;
     return {};
@@ -105,10 +128,13 @@ Res<void> upsert_tracks_tx(sqlite3* db, std::span<const Track> tracks, bool like
 constexpr const char* kSchemaSql = R"(
 PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,uri TEXT NOT NULL UNIQUE,title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,duration_ms INTEGER NOT NULL,art_url TEXT,added_at TEXT,raw_json TEXT);
+CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,uri TEXT NOT NULL UNIQUE,title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,duration_ms INTEGER NOT NULL,art_url TEXT,album_id TEXT DEFAULT '',artist_id TEXT DEFAULT '',added_at TEXT,raw_json TEXT);
 CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner TEXT NOT NULL,art_url TEXT,snapshot_id TEXT,track_count INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,position INTEGER NOT NULL,track_id TEXT NOT NULL,PRIMARY KEY(playlist_id,position),FOREIGN KEY(playlist_id)REFERENCES playlists(id)ON DELETE CASCADE,FOREIGN KEY(track_id)REFERENCES tracks(id));
 CREATE TABLE IF NOT EXISTS lyrics_cache(track_id TEXT PRIMARY KEY,synced_lrc TEXT NOT NULL,plain_lyrics TEXT NOT NULL,instrumental INTEGER NOT NULL,not_found INTEGER NOT NULL,fetched_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS recent_plays(track_id TEXT PRIMARY KEY,played_at INTEGER NOT NULL,FOREIGN KEY(track_id)REFERENCES tracks(id)ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS saved_albums(id TEXT PRIMARY KEY,uri TEXT NOT NULL,name TEXT NOT NULL,artist TEXT NOT NULL,art_url TEXT,release_date TEXT,total_tracks INTEGER NOT NULL,position INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS followed_artists(id TEXT PRIMARY KEY,uri TEXT NOT NULL,name TEXT NOT NULL,image_url TEXT,position INTEGER NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(title,artist,album,content='tracks',content_rowid='rowid',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS tracks_ai AFTER INSERT ON tracks BEGIN INSERT INTO tracks_fts(rowid,title,artist,album)VALUES(new.rowid,new.title,new.artist,new.album);END;
 CREATE TRIGGER IF NOT EXISTS tracks_ad AFTER DELETE ON tracks BEGIN INSERT INTO tracks_fts(tracks_fts,rowid,title,artist,album)VALUES('delete',old.rowid,old.title,old.artist,old.album);END;
@@ -147,6 +173,11 @@ Res<LibraryDb> LibraryDb::open(const std::filesystem::path& db_path) {
     }
     LibraryDb out(raw);
     if (auto r = exec_sql(out.db_, kSchemaSql); !r) return std::unexpected(r.error());
+    // Non-destructive column migrations for existing databases.
+    sqlite3_exec(out.db_, "ALTER TABLE tracks ADD COLUMN album_id TEXT DEFAULT '';", nullptr,
+                 nullptr, nullptr);
+    sqlite3_exec(out.db_, "ALTER TABLE tracks ADD COLUMN artist_id TEXT DEFAULT '';", nullptr,
+                 nullptr, nullptr);
     return out;
 }
 Res<void> LibraryDb::set_meta(std::string_view key, std::string_view value) {
@@ -262,14 +293,15 @@ Res<std::vector<Playlist>> LibraryDb::load_playlists() const {
 Res<std::vector<Track>> LibraryDb::load_liked_tracks() const {
     std::lock_guard l(mutex_);
     return read_tracks(db_,
-                       "SELECT id,uri,title,artist,album,art_url,duration_ms FROM tracks WHERE "
-                       "added_at IS NOT NULL "
-                       "ORDER BY rowid;");
+                       "SELECT id,uri,title,artist,album,art_url,duration_ms,"
+                       "COALESCE(album_id,''),COALESCE(artist_id,'') FROM tracks WHERE "
+                       "added_at IS NOT NULL ORDER BY rowid;");
 }
 Res<std::vector<Track>> LibraryDb::load_playlist_tracks(std::string_view pid) const {
     std::lock_guard l(mutex_);
     return read_tracks(db_,
-                       "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms "
+                       "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms,"
+                       "COALESCE(t.album_id,''),COALESCE(t.artist_id,'') "
                        "FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE "
                        "pt.playlist_id=? ORDER BY pt.position;",
                        pid);
@@ -352,6 +384,97 @@ Res<std::optional<Lyrics>> LibraryDb::load_lyrics(std::string_view track_id) con
         return std::optional<Lyrics>{std::move(out)};
     }
     return rc == SQLITE_DONE ? Res<std::optional<Lyrics>>(std::nullopt)
+                             : std::unexpected(err_of(db_));
+}
+
+Res<void> LibraryDb::record_recent_play(const Track& track) {
+    if (track.id.empty() || track.uri.empty()) return {};
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        std::array<Track, 1> one{track};
+        if (auto r = upsert_tracks_tx(db_, one, false); !r) return r;
+        auto s = prep_bind(db_,
+                           "INSERT INTO recent_plays(track_id,played_at)VALUES(?,unixepoch())"
+                           "ON CONFLICT(track_id)DO UPDATE SET played_at=excluded.played_at;",
+                           track.id);
+        if (!s) return std::unexpected(s.error());
+        return sqlite3_step(s->get()) == SQLITE_DONE ? Res<void>{} : std::unexpected(err_of(db_));
+    });
+}
+
+Res<std::vector<Track>> LibraryDb::load_recent_tracks(size_t limit) const {
+    std::lock_guard l(mutex_);
+    return read_tracks(db_,
+                       "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms,"
+                       "COALESCE(t.album_id,''),COALESCE(t.artist_id,'') "
+                       "FROM recent_plays r JOIN tracks t ON t.id=r.track_id "
+                       "ORDER BY r.played_at DESC LIMIT ?;",
+                       limit);
+}
+
+Res<void> LibraryDb::replace_saved_albums(std::span<const Album> albums) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        if (auto r = exec_sql(db_, "DELETE FROM saved_albums;"); !r) return r;
+        auto s = prep_bind(db_,
+                           "INSERT INTO saved_albums(id,uri,name,artist,art_url,release_date,"
+                           "total_tracks,position)VALUES(?,?,?,?,?,?,?,?);");
+        if (!s) return std::unexpected(s.error());
+        for (size_t i = 0; i < albums.size(); ++i) {
+            const auto& a = albums[i];
+            if (auto r = step(db_, s->get(), a.id, a.uri, a.name, a.artist, a.art_url,
+                              a.release_date, a.total_tracks, i);
+                !r)
+                return r;
+        }
+        return {};
+    });
+}
+
+Res<std::vector<Album>> LibraryDb::load_saved_albums() const {
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(db_,
+                       "SELECT id,uri,name,artist,art_url,release_date,total_tracks "
+                       "FROM saved_albums ORDER BY position ASC;");
+    if (!s) return std::unexpected(s.error());
+    std::vector<Album> out;
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW) {
+        out.push_back({col(s->get(), 0), col(s->get(), 1), col(s->get(), 2), col(s->get(), 3),
+                       col(s->get(), 4), col(s->get(), 5),
+                       uint32_t(sqlite3_column_int64(s->get(), 6))});
+    }
+    return rc == SQLITE_DONE ? Res<std::vector<Album>>(std::move(out))
+                             : std::unexpected(err_of(db_));
+}
+
+Res<void> LibraryDb::replace_followed_artists(std::span<const Artist> artists) {
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        if (auto r = exec_sql(db_, "DELETE FROM followed_artists;"); !r) return r;
+        auto s = prep_bind(db_,
+                           "INSERT INTO followed_artists(id,uri,name,image_url,position)"
+                           "VALUES(?,?,?,?,?);");
+        if (!s) return std::unexpected(s.error());
+        for (size_t i = 0; i < artists.size(); ++i) {
+            const auto& a = artists[i];
+            if (auto r = step(db_, s->get(), a.id, a.uri, a.name, a.image_url, i); !r) return r;
+        }
+        return {};
+    });
+}
+
+Res<std::vector<Artist>> LibraryDb::load_followed_artists() const {
+    std::lock_guard l(mutex_);
+    auto s =
+        prep_bind(db_, "SELECT id,uri,name,image_url FROM followed_artists ORDER BY position ASC;");
+    if (!s) return std::unexpected(s.error());
+    std::vector<Artist> out;
+    int rc = SQLITE_OK;
+    while ((rc = sqlite3_step(s->get())) == SQLITE_ROW) {
+        out.push_back({col(s->get(), 0), col(s->get(), 1), col(s->get(), 2), col(s->get(), 3)});
+    }
+    return rc == SQLITE_DONE ? Res<std::vector<Artist>>(std::move(out))
                              : std::unexpected(err_of(db_));
 }
 

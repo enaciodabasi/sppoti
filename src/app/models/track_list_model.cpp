@@ -25,17 +25,22 @@ QVariant TrackListModel::data(const QModelIndex& index, int role) const {
             return !playing_uri_.empty() && t.uri == playing_uri_;
         case IsLikedRole:
             return !t.id.empty() && liked_ids_.contains(t.id);
+        case AlbumIdRole:
+            return QString::fromStdString(t.album_id);
+        case ArtistIdRole:
+            return QString::fromStdString(t.artist_id);
         default:
             return {};
     }
 }
 
 QHash<int, QByteArray> TrackListModel::roleNames() const {
-    return {{TrackIdRole, "trackId"}, {UriRole, "uri"},
-            {TitleRole, "title"},     {ArtistRole, "artist"},
-            {AlbumRole, "album"},     {DurationMsRole, "durationMs"},
-            {ArtUrlRole, "artUrl"},   {IsPlayingRole, "isPlaying"},
-            {IsLikedRole, "isLiked"}};
+    return {{TrackIdRole, "trackId"},  {UriRole, "uri"},
+            {TitleRole, "title"},      {ArtistRole, "artist"},
+            {AlbumRole, "album"},      {DurationMsRole, "durationMs"},
+            {ArtUrlRole, "artUrl"},    {IsPlayingRole, "isPlaying"},
+            {IsLikedRole, "isLiked"},  {AlbumIdRole, "albumId"},
+            {ArtistIdRole, "artistId"}};
 }
 
 void TrackListModel::setTracks(std::vector<sppoti::core::Track> tracks,

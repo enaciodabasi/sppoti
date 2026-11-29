@@ -62,8 +62,13 @@ Track parse_track(const nlohmann::json& track_json) {
     t.title = get_string(track_json, "name");
     t.duration_ms = get_uint32(track_json, "duration_ms");
     t.artist = extract_artist_name(track_json);
+    if (track_json.contains("artists") && track_json["artists"].is_array() &&
+        !track_json["artists"].empty() && track_json["artists"][0].is_object()) {
+        t.artist_id = get_string(track_json["artists"][0], "id");
+    }
     if (track_json.contains("album") && track_json["album"].is_object()) {
         t.album = get_string(track_json["album"], "name");
+        t.album_id = get_string(track_json["album"], "id");
         t.art_url = extract_image_url(track_json["album"]);
     }
     return t;
@@ -510,6 +515,107 @@ std::expected<void, AppError> SpotifyApi::save_track(std::string_view track_id) 
 std::expected<void, AppError> SpotifyApi::remove_saved_track(std::string_view track_id) {
     if (track_id.empty()) return std::unexpected(AppError{400, "Empty track id", false});
     HttpRequest req{"DELETE", "https://api.spotify.com/v1/me/tracks?ids=" + url_encode(track_id)};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    return {};
+}
+
+std::expected<std::vector<Album>, AppError> SpotifyApi::get_saved_albums(uint32_t limit) {
+    const uint32_t clamped = std::clamp(limit, 1u, 50u);
+    HttpRequest req{"GET", "https://api.spotify.com/v1/me/albums?limit=" + std::to_string(clamped)};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        std::vector<Album> out;
+        if (j.contains("items") && j["items"].is_array()) {
+            for (const auto& item : j["items"]) {
+                if (item.is_object() && item.contains("album") && item["album"].is_object()) {
+                    out.push_back(parse_album(item["album"]));
+                }
+            }
+        }
+        return out;
+    } catch (const std::exception& e) {
+        return std::unexpected(
+            AppError{1022, std::string("Parse saved albums: ") + e.what(), false});
+    }
+}
+
+std::expected<std::vector<Artist>, AppError> SpotifyApi::get_followed_artists(uint32_t limit) {
+    const uint32_t clamped = std::clamp(limit, 1u, 50u);
+    HttpRequest req{"GET", "https://api.spotify.com/v1/me/following?type=artist&limit=" +
+                               std::to_string(clamped)};
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    try {
+        auto j = nlohmann::json::parse(res->body);
+        std::vector<Artist> out;
+        if (j.contains("artists") && j["artists"].is_object() && j["artists"].contains("items") &&
+            j["artists"]["items"].is_array()) {
+            for (const auto& item : j["artists"]["items"]) {
+                if (item.is_object()) out.push_back(parse_artist(item));
+            }
+        }
+        return out;
+    } catch (const std::exception& e) {
+        return std::unexpected(
+            AppError{1023, std::string("Parse followed artists: ") + e.what(), false});
+    }
+}
+
+std::expected<Playlist, AppError> SpotifyApi::create_playlist(std::string_view name) {
+    if (name.empty()) return std::unexpected(AppError{400, "Playlist name cannot be empty", false});
+    HttpRequest me_req{"GET", "https://api.spotify.com/v1/me"};
+    auto me_res = send_with_retry(me_req);
+    if (!me_res) return std::unexpected(me_res.error());
+    std::string user_id;
+    try {
+        auto j = nlohmann::json::parse(me_res->body);
+        user_id = get_string(j, "id");
+    } catch (...) {
+    }
+    if (user_id.empty())
+        return std::unexpected(AppError{500, "Could not resolve Spotify user id", false});
+
+    HttpRequest req{"POST",
+                    "https://api.spotify.com/v1/users/" + url_encode(user_id) + "/playlists"};
+    req.headers.emplace_back("Content-Type", "application/json");
+    req.body = nlohmann::json{{"name", std::string(name)}, {"public", false}}.dump();
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    try {
+        return parse_playlist(nlohmann::json::parse(res->body));
+    } catch (const std::exception& e) {
+        return std::unexpected(
+            AppError{1024, std::string("Parse created playlist: ") + e.what(), false});
+    }
+}
+
+std::expected<void, AppError> SpotifyApi::add_track_to_playlist(std::string_view playlist_id,
+                                                                std::string_view track_uri) {
+    if (playlist_id.empty() || track_uri.empty())
+        return std::unexpected(AppError{400, "Missing playlist id or track uri", false});
+    HttpRequest req{"POST",
+                    "https://api.spotify.com/v1/playlists/" + url_encode(playlist_id) + "/tracks"};
+    req.headers.emplace_back("Content-Type", "application/json");
+    req.body = nlohmann::json{{"uris", nlohmann::json::array({std::string(track_uri)})}}.dump();
+    auto res = send_with_retry(req);
+    if (!res) return std::unexpected(res.error());
+    return {};
+}
+
+std::expected<void, AppError> SpotifyApi::remove_track_from_playlist(std::string_view playlist_id,
+                                                                     std::string_view track_uri) {
+    if (playlist_id.empty() || track_uri.empty())
+        return std::unexpected(AppError{400, "Missing playlist id or track uri", false});
+    HttpRequest req{"DELETE",
+                    "https://api.spotify.com/v1/playlists/" + url_encode(playlist_id) + "/tracks"};
+    req.headers.emplace_back("Content-Type", "application/json");
+    req.body =
+        nlohmann::json{
+            {"tracks", nlohmann::json::array({nlohmann::json{{"uri", std::string(track_uri)}}})}}
+            .dump();
     auto res = send_with_retry(req);
     if (!res) return std::unexpected(res.error());
     return {};

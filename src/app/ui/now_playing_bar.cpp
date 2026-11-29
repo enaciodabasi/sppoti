@@ -69,10 +69,26 @@ NowPlayingBar::NowPlayingBar(PlayerBridge* player, LibraryBridge* library,
     title_label_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     textCol->addWidget(title_label_);
 
-    artist_label_ = new QLabel(leftWidget);
-    artist_label_->setStyleSheet(QStringLiteral("font-size: 11px; color: #B3B3B3;"));
-    artist_label_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    textCol->addWidget(artist_label_);
+    artist_btn_ = new QPushButton(leftWidget);
+    artist_btn_->setFlat(true);
+    artist_btn_->setCursor(Qt::PointingHandCursor);
+    artist_btn_->setStyleSheet(QStringLiteral(
+        "QPushButton { text-align: left; padding: 0; border: none; background: transparent; "
+        "font-size: 11px; color: #B3B3B3; }"
+        "QPushButton:hover { color: #FFFFFF; text-decoration: underline; }"));
+    artist_btn_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    connect(artist_btn_, &QPushButton::clicked, this, [this]() {
+        if (current_artist_name_.isEmpty()) return;
+        QVariantMap data{{QStringLiteral("id"), current_artist_id_},
+                         {QStringLiteral("uri"),
+                          current_artist_id_.isEmpty()
+                              ? QString{}
+                              : QStringLiteral("spotify:artist:%1").arg(current_artist_id_)},
+                         {QStringLiteral("name"), current_artist_name_},
+                         {QStringLiteral("imageUrl"), QString{}}};
+        emit artistClicked(data);
+    });
+    textCol->addWidget(artist_btn_);
     textCol->addStretch();
     leftLayout->addLayout(textCol, 1);
 
@@ -284,8 +300,11 @@ void NowPlayingBar::updateTrackInfo() {
     const QString artUrl = tr.value(QStringLiteral("artUrl")).toString();
 
     current_track_id_ = id;
+    current_artist_id_ = tr.value(QStringLiteral("artistId")).toString();
+    current_artist_name_ = artist;
     title_label_->setText(title.isEmpty() ? QStringLiteral("No track playing") : title);
-    artist_label_->setText(artist);
+    artist_btn_->setText(artist);
+    artist_btn_->setVisible(!artist.isEmpty());
     updateLikeButton();
 
     if (artUrl != current_art_url_) {

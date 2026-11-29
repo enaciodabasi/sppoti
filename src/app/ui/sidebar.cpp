@@ -2,6 +2,7 @@
 
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QPainter>
 #include <QVBoxLayout>
@@ -54,10 +55,33 @@ Sidebar::Sidebar(LibraryBridge* library, QWidget* parent) : QWidget(parent), lib
     divider->setStyleSheet(QStringLiteral("background-color: #282828; border: none;"));
     layout->addWidget(divider);
 
+    auto* plHeaderRow = new QHBoxLayout();
+    plHeaderRow->setContentsMargins(6, 2, 2, 2);
     auto* plHeader = new QLabel(QStringLiteral("PLAYLISTS"), this);
-    plHeader->setContentsMargins(6, 2, 0, 2);
     plHeader->setStyleSheet(QStringLiteral("font-size: 10px; font-weight: 700; color: #727272;"));
-    layout->addWidget(plHeader);
+    plHeaderRow->addWidget(plHeader);
+    plHeaderRow->addStretch();
+
+    auto* newPlBtn = new QPushButton(QStringLiteral("+"), this);
+    newPlBtn->setObjectName(QStringLiteral("newPlaylistButton"));
+    newPlBtn->setToolTip(QStringLiteral("Create New Playlist"));
+    newPlBtn->setFixedSize(22, 22);
+    newPlBtn->setCursor(Qt::PointingHandCursor);
+    newPlBtn->setStyleSheet(
+        QStringLiteral("QPushButton { background: transparent; border: none; border-radius: 11px; "
+                       "color: #B3B3B3; font-size: 15px; font-weight: 700; }"
+                       "QPushButton:hover { background: #282828; color: #FFFFFF; }"));
+    connect(newPlBtn, &QPushButton::clicked, this, [this]() {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("New Playlist"),
+                                                   QStringLiteral("Playlist name:"),
+                                                   QLineEdit::Normal, QString{}, &ok);
+        if (ok && !name.trimmed().isEmpty() && library_) {
+            library_->createPlaylist(name.trimmed());
+        }
+    });
+    plHeaderRow->addWidget(newPlBtn);
+    layout->addLayout(plHeaderRow);
 
     playlist_list_ = new QListWidget(this);
     playlist_list_->setFrameShape(QFrame::NoFrame);
@@ -89,10 +113,9 @@ Sidebar::Sidebar(LibraryBridge* library, QWidget* parent) : QWidget(parent), lib
 
     connect(home_btn_, &QPushButton::clicked, this, [this]() {
         active_playlist_id_.clear();
-        current_view_ = QStringLiteral("tracks");
+        current_view_ = QStringLiteral("home");
         updateButtonStyles();
-        if (library_) library_->openHome();
-        emit viewRequested(QStringLiteral("tracks"));
+        emit viewRequested(QStringLiteral("home"));
     });
 
     connect(search_btn_, &QPushButton::clicked, this, [this]() {
@@ -143,8 +166,7 @@ void Sidebar::rebuildPlaylists() {
 }
 
 void Sidebar::updateButtonStyles() {
-    const bool homeActive =
-        (current_view_ == QStringLiteral("tracks") && active_playlist_id_.isEmpty());
+    const bool homeActive = (current_view_ == QStringLiteral("home"));
     const bool searchActive = (current_view_ == QStringLiteral("search"));
 
     auto styleFor = [](bool active) {

@@ -69,9 +69,10 @@ void TrackItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const bool isLiked = index.data(TrackListModel::IsLikedRole).toBool();
 
     const auto drawArt = [&](const QRect& artRect) {
-        const QSize reqSize = artRect.size() * 2;
+        const QSize reqSize = artRect.size();
         if (art_loader_) {
-            if (!artUrl.isEmpty() && art_loader_->cachedPixmap(artUrl, reqSize).isNull()) {
+            if (!artUrl.isEmpty() && !art_loader_->hasCachedRoundedPixmap(artUrl, reqSize, 4) &&
+                art_loader_->cachedPixmap(artUrl, reqSize).isNull()) {
                 art_loader_->requestImage(artUrl, reqSize);
             }
             const QPixmap rounded = art_loader_->cachedRoundedPixmap(artUrl, artRect.size(), 4,

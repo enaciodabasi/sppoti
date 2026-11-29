@@ -23,7 +23,10 @@ class LibraryBridge : public QObject {
     Q_PROPERTY(QObject* activeTracksModel READ activeTracksModel CONSTANT)
     Q_PROPERTY(QObject* queueModel READ queueModel CONSTANT)
     Q_PROPERTY(QObject* searchResultsModel READ searchResultsModel CONSTANT)
+    Q_PROPERTY(QObject* recentTracksModel READ recentTracksModel CONSTANT)
     Q_PROPERTY(QVariantList playlists READ playlists NOTIFY playlistsChanged)
+    Q_PROPERTY(QVariantList savedAlbums READ savedAlbums NOTIFY savedLibraryChanged)
+    Q_PROPERTY(QVariantList followedArtists READ followedArtists NOTIFY savedLibraryChanged)
     Q_PROPERTY(QVariantList searchAlbums READ searchAlbums NOTIFY searchResultsChanged)
     Q_PROPERTY(QVariantList searchArtists READ searchArtists NOTIFY searchResultsChanged)
     Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY activeViewChanged)
@@ -44,7 +47,10 @@ public:
     QObject* activeTracksModel() const noexcept { return active_tracks_model_; }
     QObject* queueModel() const noexcept { return queue_model_; }
     QObject* searchResultsModel() const noexcept { return search_results_model_; }
+    QObject* recentTracksModel() const noexcept { return recent_tracks_model_; }
     QVariantList playlists() const { return playlists_; }
+    QVariantList savedAlbums() const { return saved_albums_; }
+    QVariantList followedArtists() const { return followed_artists_; }
     QVariantList searchAlbums() const { return search_albums_; }
     QVariantList searchArtists() const { return search_artists_; }
     QString activeTitle() const { return active_title_; }
@@ -84,6 +90,27 @@ public:
         if (app_service_ && !trackId.isEmpty())
             app_service_->toggleLikeTrack(trackId.toStdString());
     }
+    Q_INVOKABLE void createPlaylist(const QString& name) {
+        if (app_service_ && !name.trimmed().isEmpty()) {
+            app_service_->createPlaylist(name.trimmed().toStdString());
+        }
+    }
+    Q_INVOKABLE void addTrackToPlaylist(const QString& playlistId, const QString& trackUri) {
+        if (app_service_ && !playlistId.isEmpty() && !trackUri.isEmpty()) {
+            app_service_->addTrackToPlaylist(playlistId.toStdString(), trackUri.toStdString());
+        }
+    }
+    Q_INVOKABLE void removeTrackFromPlaylist(const QString& playlistId, const QString& trackUri) {
+        if (app_service_ && !playlistId.isEmpty() && !trackUri.isEmpty()) {
+            app_service_->removeTrackFromPlaylist(playlistId.toStdString(), trackUri.toStdString());
+        }
+    }
+    Q_INVOKABLE void loadSavedAlbums() {
+        if (app_service_) app_service_->loadSavedAlbums();
+    }
+    Q_INVOKABLE void loadFollowedArtists() {
+        if (app_service_) app_service_->loadFollowedArtists();
+    }
     Q_INVOKABLE void search(const QString& q) {
         if (app_service_) app_service_->search(q.toStdString());
     }
@@ -93,6 +120,7 @@ signals:
     void syncingChanged();
     void userDisplayNameChanged();
     void playlistsChanged();
+    void savedLibraryChanged();
     void searchResultsChanged();
     void activeViewChanged();
     void likedTracksChanged();
@@ -105,11 +133,15 @@ private:
     bool authenticated_{false}, syncing_{false}, loading_view_{false};
     QString user_display_name_{};
     QVariantList playlists_{};
+    QVariantList saved_albums_{};
+    QVariantList followed_artists_{};
     QVariantList search_albums_{};
     QVariantList search_artists_{};
     QString active_title_{}, active_subtitle_{}, active_art_url_{}, active_kind_{};
     QVariantList active_albums_{};
     std::vector<sppoti::core::Playlist> last_playlists_{};
+    std::vector<sppoti::core::Album> last_saved_albums_{};
+    std::vector<sppoti::core::Artist> last_followed_artists_{};
     std::vector<sppoti::core::Album> last_search_albums_{};
     std::vector<sppoti::core::Artist> last_search_artists_{};
     std::vector<sppoti::core::Album> last_active_albums_{};
@@ -117,6 +149,7 @@ private:
     TrackListModel* active_tracks_model_{nullptr};
     QueueListModel* queue_model_{nullptr};
     TrackListModel* search_results_model_{nullptr};
+    TrackListModel* recent_tracks_model_{nullptr};
 };
 
 }  // namespace sppoti::app

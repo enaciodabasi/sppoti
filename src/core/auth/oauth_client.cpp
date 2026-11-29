@@ -176,7 +176,8 @@ std::string OAuthClient::build_authorization_url(std::string_view state,
     const std::string redirect = "http://127.0.0.1:" + std::to_string(loopback_port_) + "/callback";
     const std::string scopes =
         "user-read-private user-read-email user-library-read user-library-modify "
-        "playlist-read-private playlist-read-collaborative streaming";
+        "user-follow-read playlist-read-private playlist-read-collaborative "
+        "playlist-modify-private playlist-modify-public streaming";
 
     return "https://accounts.spotify.com/authorize?response_type=code&client_id=" +
            url_encode(client_id_) + "&scope=" + url_encode(scopes) +

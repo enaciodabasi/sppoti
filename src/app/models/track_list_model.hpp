@@ -23,7 +23,9 @@ public:
         DurationMsRole,
         ArtUrlRole,
         IsPlayingRole,
-        IsLikedRole
+        IsLikedRole,
+        AlbumIdRole,
+        ArtistIdRole
     };
     Q_ENUM(Roles)
 

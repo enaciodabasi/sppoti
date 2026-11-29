@@ -27,6 +27,7 @@ add_library(sppoti_ui STATIC
     ui/scrub_slider.cpp
     ui/track_item_delegate.cpp
     ui/sidebar.cpp
+    ui/home_view.cpp
     ui/track_table_view.cpp
     ui/search_view.cpp
     ui/lyrics_view.cpp

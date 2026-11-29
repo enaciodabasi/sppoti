@@ -20,6 +20,7 @@ public:
                             QObject* parent = nullptr);
 
     QPixmap cachedPixmap(const QString& url, const QSize& size) const;
+    bool hasCachedRoundedPixmap(const QString& url, const QSize& displaySize, int radius) const;
     QPixmap cachedRoundedPixmap(const QString& url, const QSize& displaySize, int radius,
                                 const QColor& fallbackBg) const;
     void requestImage(const QString& url, const QSize& size);
@@ -33,6 +34,7 @@ private:
 
     std::shared_ptr<sppoti::core::ImageCache> cache_;
     QSet<QString> in_flight_;
+    QSet<QString> failed_keys_;
 };
 
 }  // namespace sppoti::app

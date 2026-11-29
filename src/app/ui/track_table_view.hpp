@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSortFilterProxyModel>
 #include <QVariantAnimation>
 #include <QVariantMap>
 #include <QWidget>
@@ -38,10 +40,17 @@ public:
                             ArtImageLoader* art_loader, QWidget* parent = nullptr);
 
     QListView* trackListView() const noexcept { return track_list_; }
+    void openFilter();
+    void clearFilter();
+    void setActivePlaylistId(const QString& playlistId) { active_playlist_id_ = playlistId; }
 
 signals:
     void albumOpened(const QVariantMap& albumData);
+    void artistOpened(const QVariantMap& artistData);
     void searchQueryRequested(const QString& query);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void syncActiveView();
@@ -56,6 +65,11 @@ private:
 
     bool show_all_albums_{false};
     QString current_banner_art_{};
+    QString active_playlist_id_{};
+
+    QWidget* filter_bar_{nullptr};
+    QLineEdit* filter_input_{nullptr};
+    QSortFilterProxyModel* filter_proxy_{nullptr};
 
     QWidget* detail_banner_{nullptr};
     QLabel* banner_art_{nullptr};

@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QDesktopServices>
+#include <QLoggingCategory>
 #include <QMetaObject>
 #include <QPixmapCache>
 #include <QProcess>
@@ -124,8 +125,9 @@ int main(int argc, char* argv[]) {
     single_instance.startListening();
 
     sppoti::app::theme::applyDarkTheme(app);
+    QLoggingCategory::setFilterRules(QStringLiteral("qt.gui.icc.warning=false"));
     QThreadPool::globalInstance()->setMaxThreadCount(2);
-    QPixmapCache::setCacheLimit(4096);
+    QPixmapCache::setCacheLimit(16384);
 
     const char* env_home = std::getenv("HOME");
     const fs::path home = (env_home && *env_home) ? fs::path(env_home) : "/tmp";

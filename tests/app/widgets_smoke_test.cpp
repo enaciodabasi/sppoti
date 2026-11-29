@@ -24,6 +24,7 @@
 #include "app/models/player_bridge.hpp"
 #include "app/platform/single_instance.hpp"
 #include "app/ui/error_banner.hpp"
+#include "app/ui/home_view.hpp"
 #include "app/ui/login_overlay.hpp"
 #include "app/ui/lyrics_view.hpp"
 #include "app/ui/main_window.hpp"
@@ -167,6 +168,7 @@ TEST_F(WidgetsSmokeTest, AC1_ThreePaneLayoutAndCoreComponentsExist) {
 
     EXPECT_NE(window_->findChild<NowPlayingBar*>(QStringLiteral("nowPlayingBar")), nullptr);
     EXPECT_NE(window_->findChild<QueueDrawer*>(QStringLiteral("queueDrawer")), nullptr);
+    EXPECT_NE(window_->findChild<HomeView*>(QStringLiteral("homeView")), nullptr);
     EXPECT_NE(window_->findChild<SearchView*>(QStringLiteral("searchView")), nullptr);
     EXPECT_NE(window_->findChild<LyricsView*>(QStringLiteral("lyricsView")), nullptr);
 }

@@ -39,6 +39,12 @@ public:
                                                                   size_t limit = 100) const;
     std::expected<void, AppError> save_lyrics(const Lyrics& lyrics);
     std::expected<std::optional<Lyrics>, AppError> load_lyrics(std::string_view track_id) const;
+    std::expected<void, AppError> record_recent_play(const Track& track);
+    std::expected<std::vector<Track>, AppError> load_recent_tracks(size_t limit = 30) const;
+    std::expected<void, AppError> replace_saved_albums(std::span<const Album> albums);
+    std::expected<std::vector<Album>, AppError> load_saved_albums() const;
+    std::expected<void, AppError> replace_followed_artists(std::span<const Artist> artists);
+    std::expected<std::vector<Artist>, AppError> load_followed_artists() const;
 
 private:
     explicit LibraryDb(sqlite3* db) noexcept : db_(db) {}

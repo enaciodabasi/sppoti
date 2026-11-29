@@ -4,6 +4,7 @@
 #include <QClipboard>
 #include <QEasingCurve>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
 #include <QVBoxLayout>
@@ -52,6 +53,33 @@ void LoadingBar::paintEvent(QPaintEvent*) {
 }
 
 namespace {
+
+class TrackFilterProxyModel : public QSortFilterProxyModel {
+public:
+    explicit TrackFilterProxyModel(QObject* parent = nullptr) : QSortFilterProxyModel(parent) {}
+
+    void setQuery(const QString& q) {
+        if (query_ == q) return;
+        query_ = q;
+        invalidateFilter();
+    }
+
+protected:
+    bool filterAcceptsRow(int source_row, const QModelIndex& source_parent) const override {
+        if (query_.isEmpty()) return true;
+        const QModelIndex idx = sourceModel()->index(source_row, 0, source_parent);
+        return idx.data(TrackListModel::TitleRole)
+                   .toString()
+                   .contains(query_, Qt::CaseInsensitive) ||
+               idx.data(TrackListModel::ArtistRole)
+                   .toString()
+                   .contains(query_, Qt::CaseInsensitive) ||
+               idx.data(TrackListModel::AlbumRole).toString().contains(query_, Qt::CaseInsensitive);
+    }
+
+private:
+    QString query_{};
+};
 
 QListWidget* makeAlbumCardList(bool horizontalShelf, QWidget* parent) {
     auto* list = new QListWidget(parent);
@@ -239,7 +267,34 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
     connect(albums_shelf_list_, &QListWidget::itemClicked, this, handleAlbumClick);
     connect(all_albums_grid_, &QListWidget::itemClicked, this, handleAlbumClick);
 
-    // Track column header
+    // Track column header + collapsible Ctrl+F filter bar
+    filter_bar_ = new QWidget(this);
+    filter_bar_->setFixedHeight(36);
+    auto* fltLayout = new QHBoxLayout(filter_bar_);
+    fltLayout->setContentsMargins(16, 4, 16, 4);
+    fltLayout->setSpacing(8);
+
+    filter_input_ = new QLineEdit(filter_bar_);
+    filter_input_->setObjectName(QStringLiteral("trackFilterInput"));
+    filter_input_->setPlaceholderText(
+        QStringLiteral("Filter tracks by title, artist, or album... (Esc to close)"));
+    filter_input_->setStyleSheet(QStringLiteral(
+        "QLineEdit { background: #242424; color: #FFFFFF; border: 1px solid #383838; "
+        "border-radius: 14px; padding: 3px 12px; font-size: 12px; }"));
+    filter_input_->installEventFilter(this);
+    fltLayout->addWidget(filter_input_, 1);
+
+    auto* fltClose = new QPushButton(QStringLiteral("✕"), filter_bar_);
+    fltClose->setFixedSize(24, 24);
+    fltClose->setCursor(Qt::PointingHandCursor);
+    fltClose->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; border: none; color: #B3B3B3; font-size: 13px; }"
+        "QPushButton:hover { color: #FFFFFF; }"));
+    connect(fltClose, &QPushButton::clicked, this, &TrackTableView::clearFilter);
+    fltLayout->addWidget(fltClose);
+    filter_bar_->hide();
+    root->addWidget(filter_bar_);
+
     track_header_ = new QWidget(this);
     track_header_->setFixedHeight(32);
     auto* hdrLayout = new QHBoxLayout(track_header_);
@@ -296,6 +351,9 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
         const QString uri = idx.data(TrackListModel::UriRole).toString();
         const QString artist = idx.data(TrackListModel::ArtistRole).toString();
         const QString album = idx.data(TrackListModel::AlbumRole).toString();
+        const QString albumId = idx.data(TrackListModel::AlbumIdRole).toString();
+        const QString artistId = idx.data(TrackListModel::ArtistIdRole).toString();
+        const QString artUrl = idx.data(TrackListModel::ArtUrlRole).toString();
         const bool liked = idx.data(TrackListModel::IsLikedRole).toBool();
 
         QMenu menu(this);
@@ -303,13 +361,28 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
         auto* queueAct = menu.addAction(QStringLiteral("Add to Queue"));
         auto* likeAct = menu.addAction(liked ? QStringLiteral("Remove from Liked Songs")
                                              : QStringLiteral("Save to Liked Songs"));
+
+        QMenu* addPlMenu = nullptr;
+        if (library_ && !library_->playlists().isEmpty() && !uri.isEmpty()) {
+            addPlMenu = menu.addMenu(QStringLiteral("Add to Playlist"));
+            for (const auto& entry : library_->playlists()) {
+                const QVariantMap pm = entry.toMap();
+                auto* act = addPlMenu->addAction(pm.value(QStringLiteral("name")).toString());
+                act->setData(pm.value(QStringLiteral("id")).toString());
+            }
+        }
+        QAction* removePlAct = nullptr;
+        if (library_ && !active_playlist_id_.isEmpty() && !uri.isEmpty()) {
+            removePlAct = menu.addAction(QStringLiteral("Remove from this Playlist"));
+        }
+
         menu.addSeparator();
-        QAction* searchArtistAct =
-            artist.isEmpty() ? nullptr
-                             : menu.addAction(QStringLiteral("Search Artist: %1").arg(artist));
-        QAction* searchAlbumAct =
-            album.isEmpty() ? nullptr
-                            : menu.addAction(QStringLiteral("Search Album: %1").arg(album));
+        QAction* goArtistAct = artist.isEmpty()
+                                   ? nullptr
+                                   : menu.addAction(QStringLiteral("Go to Artist: %1").arg(artist));
+        QAction* goAlbumAct = album.isEmpty()
+                                  ? nullptr
+                                  : menu.addAction(QStringLiteral("Go to Album: %1").arg(album));
         menu.addSeparator();
         auto* copyUrlAct = menu.addAction(QStringLiteral("Copy Spotify Link"));
         auto* copyUriAct = menu.addAction(QStringLiteral("Copy Spotify URI"));
@@ -322,10 +395,35 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
             library_->enqueueTrackByUri(uri);
         } else if (chosen == likeAct && library_ && !id.isEmpty()) {
             library_->toggleLikeTrack(id);
-        } else if (searchArtistAct && chosen == searchArtistAct) {
-            emit searchQueryRequested(artist);
-        } else if (searchAlbumAct && chosen == searchAlbumAct) {
-            emit searchQueryRequested(album);
+        } else if (removePlAct && chosen == removePlAct && library_) {
+            library_->removeTrackFromPlaylist(active_playlist_id_, uri);
+        } else if (addPlMenu && chosen->parent() == addPlMenu && library_) {
+            library_->addTrackToPlaylist(chosen->data().toString(), uri);
+        } else if (goArtistAct && chosen == goArtistAct) {
+            if (!artistId.isEmpty() && library_) {
+                QVariantMap data{
+                    {QStringLiteral("id"), artistId},
+                    {QStringLiteral("uri"), QStringLiteral("spotify:artist:%1").arg(artistId)},
+                    {QStringLiteral("name"), artist},
+                    {QStringLiteral("imageUrl"), QString{}}};
+                library_->openArtist(data);
+                emit artistOpened(data);
+            } else {
+                emit searchQueryRequested(artist);
+            }
+        } else if (goAlbumAct && chosen == goAlbumAct) {
+            if (!albumId.isEmpty() && library_) {
+                QVariantMap data{
+                    {QStringLiteral("id"), albumId},
+                    {QStringLiteral("uri"), QStringLiteral("spotify:album:%1").arg(albumId)},
+                    {QStringLiteral("name"), album},
+                    {QStringLiteral("artist"), artist},
+                    {QStringLiteral("artUrl"), artUrl}};
+                library_->openAlbum(data);
+                emit albumOpened(data);
+            } else {
+                emit searchQueryRequested(album);
+            }
         } else if (chosen == copyUrlAct && !id.isEmpty()) {
             QApplication::clipboard()->setText(
                 QStringLiteral("https://open.spotify.com/track/%1").arg(id));
@@ -340,9 +438,15 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
         if (!uri.isEmpty()) player_->playTrack(uri);
     });
 
+    auto* proxy = new TrackFilterProxyModel(this);
+    filter_proxy_ = proxy;
+    connect(filter_input_, &QLineEdit::textChanged, this,
+            [proxy](const QString& text) { proxy->setQuery(text.trimmed()); });
+
     if (library_) {
         auto* model = qobject_cast<QAbstractItemModel*>(library_->activeTracksModel());
-        track_list_->setModel(model);
+        proxy->setSourceModel(model);
+        track_list_->setModel(proxy);
         if (model) {
             connect(model, &QAbstractItemModel::modelReset, this,
                     &TrackTableView::updatePlayButtonVisibility);
@@ -399,8 +503,33 @@ void TrackTableView::updatePlayButtonVisibility() {
     banner_play_btn_->setVisible(count > 0 && !show_all_albums_);
 }
 
+void TrackTableView::openFilter() {
+    if (show_all_albums_) return;
+    filter_bar_->show();
+    filter_input_->setFocus(Qt::ShortcutFocusReason);
+    filter_input_->selectAll();
+}
+
+void TrackTableView::clearFilter() {
+    filter_input_->clear();
+    filter_input_->clearFocus();
+    filter_bar_->hide();
+}
+
+bool TrackTableView::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == filter_input_ && event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        if (ke->key() == Qt::Key_Escape) {
+            clearFilter();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void TrackTableView::syncActiveView() {
     show_all_albums_ = false;
+    clearFilter();
     if (!library_) {
         detail_banner_->hide();
         albums_shelf_->hide();

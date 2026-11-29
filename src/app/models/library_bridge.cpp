@@ -11,7 +11,8 @@ LibraryBridge::LibraryBridge(std::shared_ptr<sppoti::core::AppService> app_servi
       app_service_(std::move(app_service)),
       active_tracks_model_(new TrackListModel(this)),
       queue_model_(new QueueListModel(this)),
-      search_results_model_(new TrackListModel(this)) {
+      search_results_model_(new TrackListModel(this)),
+      recent_tracks_model_(new TrackListModel(this)) {
     if (app_service_) {
         applySnapshot(*app_service_->snapshot_shared());
         QPointer<LibraryBridge> self(this);
@@ -53,6 +54,7 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     active_tracks_model_->setTracks(snap.active_tracks, cur_uri);
     queue_model_->setQueue(snap.queue);
     search_results_model_->setTracks(snap.search_results.tracks, cur_uri);
+    recent_tracks_model_->setTracks(snap.recent_tracks, cur_uri);
 
     std::unordered_set<std::string> next_liked(snap.liked_track_ids.begin(),
                                                snap.liked_track_ids.end());
@@ -60,7 +62,38 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         liked_ids_ = std::move(next_liked);
         active_tracks_model_->setLikedIds(liked_ids_);
         search_results_model_->setLikedIds(liked_ids_);
+        recent_tracks_model_->setLikedIds(liked_ids_);
         emit likedTracksChanged();
+    }
+
+    if (last_saved_albums_ != snap.saved_albums ||
+        last_followed_artists_ != snap.followed_artists) {
+        last_saved_albums_ = snap.saved_albums;
+        last_followed_artists_ = snap.followed_artists;
+
+        QVariantList alb;
+        alb.reserve(static_cast<int>(snap.saved_albums.size()));
+        for (const auto& a : snap.saved_albums) {
+            alb.append(QVariantMap{{"id", QString::fromStdString(a.id)},
+                                   {"uri", QString::fromStdString(a.uri)},
+                                   {"name", QString::fromStdString(a.name)},
+                                   {"artist", QString::fromStdString(a.artist)},
+                                   {"artUrl", QString::fromStdString(a.art_url)},
+                                   {"releaseDate", QString::fromStdString(a.release_date)},
+                                   {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+        }
+        saved_albums_ = std::move(alb);
+
+        QVariantList art;
+        art.reserve(static_cast<int>(snap.followed_artists.size()));
+        for (const auto& ar : snap.followed_artists) {
+            art.append(QVariantMap{{"id", QString::fromStdString(ar.id)},
+                                   {"uri", QString::fromStdString(ar.uri)},
+                                   {"name", QString::fromStdString(ar.name)},
+                                   {"imageUrl", QString::fromStdString(ar.image_url)}});
+        }
+        followed_artists_ = std::move(art);
+        emit savedLibraryChanged();
     }
 
     if (last_playlists_ != snap.playlists) {

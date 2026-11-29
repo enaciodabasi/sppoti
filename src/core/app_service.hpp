@@ -81,7 +81,16 @@ public:
     void previousTrack();
     void enqueueTrack(Track track);
     void enqueueTrackByUri(std::string_view track_uri);
+    void playQueueIndex(size_t index);
+    void removeQueueItem(size_t index);
+    void moveQueueItem(size_t from, size_t to);
+    void clearQueue();
     void toggleLikeTrack(std::string track_id);
+    void createPlaylist(std::string name);
+    void addTrackToPlaylist(std::string playlist_id, std::string track_uri);
+    void removeTrackFromPlaylist(std::string playlist_id, std::string track_uri);
+    void loadSavedAlbums();
+    void loadFollowedArtists();
     void fetchLyricsForCurrentTrack();
     void setVolume(float linear_0_to_1);
     void setMuted(bool muted);

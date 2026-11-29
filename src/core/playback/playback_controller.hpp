@@ -43,6 +43,8 @@ public:
     void previous();
     void on_track_ended() { advance(true); }
     void enqueue(Track track);
+    void jump_to_index(size_t index);
+    void remove_queue_item(size_t index);
     void move_queue_item(size_t from, size_t to);
     void clear_queue();
     void set_shuffle(bool enabled);

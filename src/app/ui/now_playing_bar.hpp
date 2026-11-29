@@ -26,6 +26,7 @@ public:
 signals:
     void toggleQueueRequested();
     void toggleLyricsRequested();
+    void artistClicked(const QVariantMap& artistData);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -49,8 +50,10 @@ private:
 
     QLabel* art_label_{nullptr};
     QLabel* title_label_{nullptr};
-    QLabel* artist_label_{nullptr};
+    QPushButton* artist_btn_{nullptr};
     QPushButton* like_btn_{nullptr};
+    QString current_artist_id_{};
+    QString current_artist_name_{};
 
     QPushButton* shuffle_btn_{nullptr};
     QPushButton* prev_btn_{nullptr};
