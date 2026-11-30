@@ -141,6 +141,9 @@ void SpotifyApi::cancel() {
 }
 
 std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest req) {
+    if (cancelled_.load(std::memory_order_acquire)) {
+        return std::unexpected(AppError{-1, "Request cancelled", false});
+    }
     auto token = oauth_->get_access_token();
     if (!token) return std::unexpected(token.error());
 
@@ -161,6 +164,9 @@ std::expected<HttpResponse, AppError> SpotifyApi::send_with_retry(HttpRequest re
     static constexpr int kMax429Retries = 5;
 
     while (true) {
+        if (cancelled_.load(std::memory_order_acquire)) {
+            return std::unexpected(AppError{-1, "Request cancelled", false});
+        }
         auto res = http_->send(req);
         if (!res) {
             std::cerr << "[spotify_api] HTTP send failed\n";

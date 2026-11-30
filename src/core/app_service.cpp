@@ -153,17 +153,28 @@ AppService::AppService(AppServiceDeps deps)
     }
 }
 
-AppService::~AppService() {
+AppService::~AppService() { shutdown(); }
+
+void AppService::shutdown() {
+    if (http_client_) http_client_->cancel();
     if (spotify_api_) spotify_api_->cancel();
+    if (oauth_) oauth_->cancel();
+    if (image_cache_) image_cache_->cancel();
+    if (playback_backend_) {
+        playback_backend_->set_on_track_ended(nullptr);
+        playback_backend_->set_on_error(nullptr);
+        playback_backend_->stop();
+    }
     {
         std::lock_guard lock(queue_mutex_);
         stop_worker_.store(true);
+        std::queue<std::function<void()>> empty;
+        task_queue_.swap(empty);
     }
     queue_cv_.notify_all();
     for (auto& t : worker_threads_) {
         if (t.joinable()) t.join();
     }
-    if (playback_backend_) playback_backend_->stop();
 }
 
 uint64_t AppService::subscribe(Observer cb) {
@@ -275,7 +286,7 @@ void AppService::worker_loop() {
         {
             std::unique_lock lock(queue_mutex_);
             queue_cv_.wait(lock, [this]() { return stop_worker_.load() || !task_queue_.empty(); });
-            if (stop_worker_.load() && task_queue_.empty()) return;
+            if (stop_worker_.load()) return;
             task = std::move(task_queue_.front());
             task_queue_.pop();
         }

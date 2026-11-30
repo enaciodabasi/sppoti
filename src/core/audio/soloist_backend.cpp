@@ -436,8 +436,14 @@ void SoloistPlaybackBackend::stop() {
         was_playing_ = false;
         active_uri_.clear();
     }
+    bool connected = false;
+    {
+        std::lock_guard lock(io_mutex_);
+        connected = (sock_fd_ >= 0);
+    }
+    if (!connected) return;
     nlohmann::json cmd{{"type", "command"}, {"command", "pause"}};
-    send_text_frame(cmd.dump());
+    send_raw_frame(0x1, cmd.dump());
 }
 
 void SoloistPlaybackBackend::seek_ms(uint32_t pos_ms) {

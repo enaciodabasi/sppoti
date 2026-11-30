@@ -11,6 +11,7 @@
 #include <QListView>
 #include <QPushButton>
 #include <QShortcut>
+#include <QTimer>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -272,6 +273,17 @@ TEST_F(WidgetsSmokeTest, AC5_SingleInstanceGuardAndRoundedPixmapCache) {
         art_loader_->cachedRoundedPixmap(QString{}, QSize(38, 38), 4, QColor(0x24, 0x24, 0x24));
     EXPECT_FALSE(rounded.isNull());
     EXPECT_EQ(rounded.size(), QSize(38, 38));
+}
+
+TEST_F(WidgetsSmokeTest, AC6_CloseEventExitsEventLoopAndFiresAboutToQuit) {
+    bool about_to_quit_fired = false;
+    auto conn = QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+                                 [&about_to_quit_fired]() { about_to_quit_fired = true; });
+    QTimer::singleShot(20, window_.get(), [this]() { window_->close(); });
+    const int rc = QApplication::exec();
+    QObject::disconnect(conn);
+    EXPECT_EQ(rc, 0);
+    EXPECT_TRUE(about_to_quit_fired);
 }
 
 }  // namespace sppoti::app::test

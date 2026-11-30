@@ -3,6 +3,10 @@
 #include <malloc.h>
 #endif
 #include <netinet/in.h>
+#include <signal.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -173,6 +177,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     std::unique_ptr<QProcess> soloist_proc;
+    std::shared_ptr<sppoti::core::CurlHttpClient> bg_update_http;
     if (use_soloist) {
         sppoti::core::SoloistConfig soloist_cfg;
         if (env_soloist_ws && *env_soloist_ws) {
@@ -247,6 +252,13 @@ int main(int argc, char* argv[]) {
                           << ws_arg.toStdString() << '\n';
                 soloist_proc = std::make_unique<QProcess>();
                 soloist_proc->setProcessChannelMode(QProcess::ForwardedChannels);
+#ifdef __linux__
+                const pid_t parent_pid = ::getpid();
+                soloist_proc->setChildProcessModifier([parent_pid]() {
+                    ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+                    if (::getppid() != parent_pid) ::_exit(1);
+                });
+#endif
                 soloist_proc->start(QString::fromStdString(bin_path.string()), soloist_args);
                 if (!soloist_proc->waitForStarted(2000)) {
                     std::cerr << "[soloist] Failed to auto-launch '" << bin_path.string()
@@ -277,13 +289,6 @@ int main(int argc, char* argv[]) {
                 soloist_cfg.host = target_host;
                 soloist_cfg.port = target_port;
 
-                QObject::connect(&app, &QCoreApplication::aboutToQuit, [&soloist_proc]() {
-                    if (soloist_proc && soloist_proc->state() != QProcess::NotRunning) {
-                        soloist_proc->terminate();
-                        if (!soloist_proc->waitForFinished(2000)) soloist_proc->kill();
-                    }
-                });
-
                 // Proactive background refresh when binary is >= 75 days old (90-day TTL).
                 if (env_bin_str.empty()) {
                     const char* force_env = std::getenv("SPPOTI_SOLOIST_FORCE_UPDATE");
@@ -295,12 +300,13 @@ int main(int argc, char* argv[]) {
                                                .count();
                     if (force_update || (build_ts && sppoti::app::SoloistUpdater::isExpiringSoon(
                                                          *build_ts, now_ts))) {
-                        QThreadPool::globalInstance()->start([managed_bin, dl_url]() {
+                        bg_update_http = std::make_shared<sppoti::core::CurlHttpClient>(60);
+                        QThreadPool::globalInstance()->start([managed_bin, dl_url,
+                                                              bg_http = bg_update_http]() {
                             std::cerr << "[soloist] Build is nearing 90-day expiry; refreshing in "
                                          "background...\n";
-                            sppoti::core::CurlHttpClient bg_http(60);
                             auto res = sppoti::app::SoloistUpdater::downloadAndInstall(
-                                managed_bin, dl_url, bg_http);
+                                managed_bin, dl_url, *bg_http);
                             if (res) {
                                 std::cerr << "[soloist] Background update ready at "
                                           << res->string() << '\n';
@@ -334,8 +340,20 @@ int main(int argc, char* argv[]) {
     window.restoreUiState();
     QObject::connect(&single_instance, &sppoti::app::SingleInstanceGuard::activateRequested,
                      &window, &sppoti::app::MainWindow::raiseAndActivate);
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &window,
-                     &sppoti::app::MainWindow::saveUiState);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &window, [&]() {
+        window.saveUiState();
+        QThreadPool::globalInstance()->clear();
+        if (bg_update_http) bg_update_http->cancel();
+        app_service->shutdown();
+        if (soloist_proc && soloist_proc->state() != QProcess::NotRunning) {
+            soloist_proc->terminate();
+            if (!soloist_proc->waitForFinished(2000)) {
+                soloist_proc->kill();
+                soloist_proc->waitForFinished(1000);
+            }
+        }
+        QThreadPool::globalInstance()->waitForDone(2000);
+    });
     window.show();
 
 #ifdef __GLIBC__

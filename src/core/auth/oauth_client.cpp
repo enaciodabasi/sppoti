@@ -233,6 +233,9 @@ std::expected<std::string, AppError> OAuthClient::listen_for_code(
     const auto end_time = start_time + timeout;
 
     while (true) {
+        if (cancelled_.load(std::memory_order_acquire)) {
+            return std::unexpected(AppError{-1, "OAuth cancelled", false});
+        }
         const auto now = std::chrono::steady_clock::now();
         if (now >= end_time) {
             std::cerr << "[oauth] Callback wait timed out\n";
@@ -240,13 +243,17 @@ std::expected<std::string, AppError> OAuthClient::listen_for_code(
         }
         auto remaining_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(end_time - now).count();
+        const int slice_ms = static_cast<int>(std::min<int64_t>(remaining_ms, 100));
 
         pollfd pfd{.fd = server.get(), .events = POLLIN, .revents = 0};
-        int poll_ret = poll(&pfd, 1, static_cast<int>(remaining_ms));
-        if (poll_ret <= 0) {
+        int poll_ret = poll(&pfd, 1, slice_ms);
+        if (poll_ret == 0) {
+            continue;
+        }
+        if (poll_ret < 0) {
+            if (errno == EINTR) continue;
             std::cerr << "[oauth] Poll on loopback listener returned " << poll_ret << '\n';
-            return std::unexpected(
-                AppError{poll_ret == 0 ? 1005 : 1006, "OAuth callback wait failed", false});
+            return std::unexpected(AppError{1006, "OAuth callback wait failed", false});
         }
 
         sockaddr_in client_addr{};
@@ -604,5 +611,7 @@ std::expected<void, AppError> OAuthClient::clear_tokens() {
     if (store_) return store_->clear_tokens();
     return {};
 }
+
+void OAuthClient::cancel() { cancelled_.store(true, std::memory_order_release); }
 
 }  // namespace sppoti::core

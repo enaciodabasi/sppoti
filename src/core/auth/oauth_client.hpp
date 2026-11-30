@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <expected>
@@ -49,6 +50,7 @@ public:
     std::expected<std::string, AppError> get_access_token();
     std::expected<AuthTokens, AppError> load_tokens();
     std::expected<void, AppError> clear_tokens();
+    void cancel();
 
 private:
     std::expected<AuthTokens, AppError> do_refresh();
@@ -69,6 +71,7 @@ private:
 
     mutable std::mutex tokens_mutex_;
     std::optional<AuthTokens> cached_tokens_;
+    std::atomic<bool> cancelled_{false};
 };
 
 }  // namespace sppoti::core

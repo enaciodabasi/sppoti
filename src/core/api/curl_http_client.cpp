@@ -55,13 +55,23 @@ size_t header_cb(char* buffer, size_t size, size_t nitems, void* userdata) {
     return total;
 }
 
+int xferinfo_cb(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    const auto* cancelled = static_cast<const std::atomic<bool>*>(clientp);
+    return (cancelled && cancelled->load(std::memory_order_acquire)) ? 1 : 0;
+}
+
 }  // namespace
 
 CurlHttpClient::CurlHttpClient(long timeout_seconds) : timeout_seconds_(timeout_seconds) {
     std::call_once(g_curl_init_flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
 }
 
+void CurlHttpClient::cancel() { cancelled_.store(true, std::memory_order_release); }
+
 std::expected<HttpResponse, AppError> CurlHttpClient::send(const HttpRequest& request) {
+    if (cancelled_.load(std::memory_order_acquire)) {
+        return std::unexpected(AppError{-1, "HTTP request cancelled", false});
+    }
     thread_local ThreadCurlHandle tl_curl;
     CURL* curl = tl_curl.handle;
     if (!curl) {
@@ -76,6 +86,9 @@ std::expected<HttpResponse, AppError> CurlHttpClient::send(const HttpRequest& re
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https,http");
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https,http");
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancelled_);
 
     if (request.method == "POST") {
         curl_easy_setopt(curl, CURLOPT_POST, 1L);

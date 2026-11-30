@@ -256,5 +256,13 @@ TEST(SoloistBackendTest, UnreachableServerReportsErrorWithoutCrash) {
     EXPECT_FALSE(err_msg.empty());
 }
 
+TEST(SoloistBackendTest, StopWhenDisconnectedDoesNotReconnect) {
+    SoloistPlaybackBackend backend(SoloistConfig{.host = "127.0.0.1", .port = 1});
+    std::atomic<int> error_count{0};
+    backend.set_on_error([&](const AppError&) { error_count.fetch_add(1); });
+    backend.stop();
+    EXPECT_EQ(error_count.load(), 0);
+}
+
 }  // namespace
 }  // namespace sppoti::core

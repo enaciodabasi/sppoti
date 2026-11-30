@@ -42,6 +42,7 @@ public:
 
     std::future<std::expected<CachedImage, AppError>> get_async(std::string url);
     size_t disk_usage_bytes() const;
+    void cancel();
 
 private:
     using Promise = std::promise<std::expected<CachedImage, AppError>>;

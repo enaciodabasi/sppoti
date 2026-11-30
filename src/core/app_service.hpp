@@ -51,6 +51,7 @@ public:
 
     explicit AppService(AppServiceDeps deps);
     ~AppService();
+    void shutdown();
 
     AppService(const AppService&) = delete;
     AppService& operator=(const AppService&) = delete;

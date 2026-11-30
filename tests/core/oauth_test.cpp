@@ -486,5 +486,27 @@ TEST(OAuthTest, AC4_DiagnosticStderrNeverLeaksTokens) {
     EXPECT_EQ(err_output.find(secret_rt), std::string::npos);
 }
 
+TEST(OAuthTest, CancelInterruptsListenForCodePromptly) {
+    auto http = std::make_shared<FakeHttpClient>();
+    auto store = std::make_shared<FakeSecretStore>();
+    OAuthClient client("test_client_id", http, store, 0);
+
+    std::atomic<bool> listening{false};
+    std::expected<std::string, AppError> result;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::thread listener([&]() {
+        result = client.listen_for_code("state_cancel", 60000ms,
+                                        [&](uint16_t) { listening.store(true); });
+    });
+
+    while (!listening.load()) std::this_thread::sleep_for(5ms);
+    client.cancel();
+    listener.join();
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+    EXPECT_FALSE(result.has_value());
+    EXPECT_LT(elapsed, 2000ms);
+}
+
 }  // namespace
 }  // namespace sppoti::core

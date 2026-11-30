@@ -407,9 +407,13 @@ void MainWindow::restoreUiState() {
 void MainWindow::closeEvent(QCloseEvent* event) {
     saveUiState();
     quitting_ = true;
-    if (tray_icon_) tray_icon_->hide();
+    if (tray_icon_) {
+        tray_icon_->hide();
+        tray_icon_->deleteLater();
+        tray_icon_ = nullptr;
+    }
     event->accept();
-    QApplication::quit();
+    QCoreApplication::exit(0);
 }
 
 bool MainWindow::isTextInputActive() const {

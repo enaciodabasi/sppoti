@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <expected>
 #include <string>
 #include <string_view>
@@ -44,6 +45,7 @@ class IHttpClient {
 public:
     virtual ~IHttpClient() = default;
     virtual std::expected<HttpResponse, AppError> send(const HttpRequest& request) = 0;
+    virtual void cancel() {}
 };
 
 class CurlHttpClient : public IHttpClient {
@@ -52,9 +54,11 @@ public:
     ~CurlHttpClient() override = default;
 
     std::expected<HttpResponse, AppError> send(const HttpRequest& request) override;
+    void cancel() override;
 
 private:
     long timeout_seconds_{30};
+    std::atomic<bool> cancelled_{false};
 };
 
 }  // namespace sppoti::core

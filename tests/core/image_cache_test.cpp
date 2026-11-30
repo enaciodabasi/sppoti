@@ -250,5 +250,29 @@ TEST_F(ImageCacheTest, AC3_AccentColorExtractionAndCorruptFallback) {
     ASSERT_TRUE(r2.has_value() && r2->bytes == vivid && fetches.load() == 3);
 }
 
+TEST_F(ImageCacheTest, CancelDropsQueuedWorkAndResolvesPendingFutures) {
+    std::atomic<int> fetches{0};
+    auto slow_fetch = [&](std::string_view) -> std::expected<std::vector<uint8_t>, AppError> {
+        ++fetches;
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        return std::unexpected(AppError{-1, "slow", true});
+    };
+    ImageCache cache(dir_ / "cancel_test", slow_fetch, 1024 * 1024, 1024 * 1024, 1);
+    auto f1 = cache.get_async("url1");
+    auto f2 = cache.get_async("url2");
+    auto f3 = cache.get_async("url3");
+
+    cache.cancel();
+
+    auto r2 = f2.get();
+    auto r3 = f3.get();
+    EXPECT_FALSE(r2.has_value());
+    EXPECT_FALSE(r3.has_value());
+    auto r4 = cache.get_async("url4").get();
+    EXPECT_FALSE(r4.has_value());
+    (void)f1.get();
+    EXPECT_LE(fetches.load(), 1);
+}
+
 }  // namespace
 }  // namespace sppoti::core

@@ -75,15 +75,28 @@ ImageCache::ImageCache(std::filesystem::path cache_dir, FetchFn fetch_fn, size_t
 }
 
 ImageCache::~ImageCache() {
-    {
-        std::lock_guard l(mutex_);
-        stopping_ = true;
-    }
-    cv_.notify_all();
+    cancel();
     for (auto& w : workers_)
         if (w.joinable()) w.join();
     std::lock_guard dl(db_mutex_);
     if (index_db_) sqlite3_close_v2(std::exchange(index_db_, nullptr));
+}
+
+void ImageCache::cancel() {
+    std::unordered_map<std::string, std::vector<Promise>> pending;
+    {
+        std::lock_guard l(mutex_);
+        stopping_ = true;
+        std::queue<std::pair<std::string, std::string>> empty;
+        queue_.swap(empty);
+        pending = std::move(in_flight_);
+        in_flight_.clear();
+    }
+    cv_.notify_all();
+    const auto err = std::unexpected(AppError{-1, "Image cache cancelled", false});
+    for (auto& [_, waiters] : pending) {
+        for (auto& p : waiters) p.set_value(err);
+    }
 }
 
 std::future<std::expected<CachedImage, AppError>> ImageCache::get_async(std::string url) {
@@ -93,6 +106,10 @@ std::future<std::expected<CachedImage, AppError>> ImageCache::get_async(std::str
     std::optional<CachedImage> hit;
     {
         std::lock_guard l(mutex_);
+        if (stopping_) {
+            prom.set_value(std::unexpected(AppError{-1, "Image cache cancelled", false}));
+            return fut;
+        }
         if (auto it = mem_map_.find(key); it != mem_map_.end()) {
             mem_lru_.splice(mem_lru_.begin(), mem_lru_, it->second);
             hit = it->second->second;
@@ -128,7 +145,7 @@ void ImageCache::worker_loop() {
         {
             std::unique_lock l(mutex_);
             cv_.wait(l, [&] { return stopping_ || !queue_.empty(); });
-            if (stopping_ && queue_.empty()) return;
+            if (stopping_) return;
             task = std::move(queue_.front());
             queue_.pop();
         }
