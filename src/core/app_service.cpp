@@ -689,11 +689,16 @@ void AppService::openLikedTracks() {
     {
         std::lock_guard lock(mutex_);
         active_playlist_id_.clear();
+        active_artist_.reset();
+        active_album_.reset();
+        active_artist_albums_next_url_.clear();
+        active_artist_albums_loading_ = false;
         snapshot_.active_title = "Liked Songs";
         snapshot_.active_subtitle.clear();
         snapshot_.active_art_url.clear();
         snapshot_.active_kind = "liked";
         snapshot_.active_albums.clear();
+        snapshot_.active_albums_has_more = false;
         snapshot_.loading_view = false;
         snapshot_.error.reset();
         if (db_) {
@@ -714,11 +719,16 @@ void AppService::openPlaylist(std::string playlist_id) {
     {
         std::lock_guard lock(mutex_);
         active_playlist_id_ = playlist_id;
+        active_artist_.reset();
+        active_album_.reset();
+        active_artist_albums_next_url_.clear();
+        active_artist_albums_loading_ = false;
         snapshot_.active_kind = "playlist";
         snapshot_.active_title = playlist_id;
         snapshot_.active_subtitle.clear();
         snapshot_.active_art_url.clear();
         snapshot_.active_albums.clear();
+        snapshot_.active_albums_has_more = false;
         for (const auto& p : snapshot_.playlists) {
             if (p.id == playlist_id) {
                 known_snapshot_id = p.snapshot_id;
@@ -799,23 +809,48 @@ void AppService::openPlaylist(std::string playlist_id) {
     });
 }
 
-void AppService::openAlbum(Album album) {
+void AppService::openAlbum(Album album, bool force_refresh) {
     if (album.id.empty()) return;
+    constexpr int64_t kAlbumCacheTtlSec = 30 * 24 * 60 * 60;
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    if (force_refresh && db_) {
+        (void)db_->invalidate_album_cache(album.id);
+    }
+
+    std::optional<CachedAlbumTracks> cached_opt;
+    if (!force_refresh && db_) {
+        if (auto c = db_->load_album_tracks(album.id); c && *c) {
+            cached_opt = std::move(*c);
+        }
+    }
+    const bool cache_fresh = cached_opt && cached_opt->fetched_at > 0 &&
+                             (now - cached_opt->fetched_at) < kAlbumCacheTtlSec;
+
     const std::string key = "album:" + album.id;
     {
         std::lock_guard lock(mutex_);
         active_playlist_id_ = key;
+        active_artist_.reset();
+        active_album_ = album;
+        active_artist_albums_next_url_.clear();
+        active_artist_albums_loading_ = false;
         snapshot_.active_kind = "album";
         snapshot_.active_title = album.name;
         snapshot_.active_subtitle =
             album.release_date.empty() ? album.artist : (album.artist + " • " + album.release_date);
         snapshot_.active_art_url = album.art_url;
-        snapshot_.active_tracks.clear();
+        snapshot_.active_tracks =
+            cache_fresh ? std::move(cached_opt->tracks) : std::vector<Track>{};
         snapshot_.active_albums.clear();
-        snapshot_.loading_view = true;
+        snapshot_.active_albums_has_more = false;
+        snapshot_.loading_view = !cache_fresh;
         snapshot_.error.reset();
     }
     notify_observers();
+    if (cache_fresh) return;
 
     enqueue_task([this, key, alb = std::move(album)]() {
         if (!spotify_api_) return;
@@ -825,7 +860,11 @@ void AppService::openAlbum(Album album) {
                 std::lock_guard lock(mutex_);
                 if (active_playlist_id_ == key) snapshot_.loading_view = false;
             }
-            return set_error(res.error(), [this, alb]() { openAlbum(alb); });
+            return set_error(res.error(), [this, alb]() { openAlbum(alb, true); });
+        }
+
+        if (db_) {
+            (void)db_->save_album_tracks(alb.id, *res);
         }
 
         bool still_active = false;
@@ -842,53 +881,104 @@ void AppService::openAlbum(Album album) {
     });
 }
 
-void AppService::openArtist(Artist artist) {
+void AppService::openArtist(Artist artist, bool force_refresh) {
     if (artist.id.empty()) return;
+    constexpr int64_t kArtistCacheTtlSec = 7 * 24 * 60 * 60;
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    if (force_refresh && db_) {
+        (void)db_->invalidate_artist_cache(artist.id);
+    }
+
+    std::optional<CachedArtistData> cached_opt;
+    if (!force_refresh && db_) {
+        if (auto c = db_->load_artist_cache(artist.id); c && *c) {
+            cached_opt = std::move(*c);
+        }
+    }
+    const bool tracks_fresh = cached_opt && cached_opt->top_tracks_fetched_at > 0 &&
+                              (now - cached_opt->top_tracks_fetched_at) < kArtistCacheTtlSec;
+    const bool albums_fresh = cached_opt && cached_opt->albums_fetched_at > 0 &&
+                              (now - cached_opt->albums_fetched_at) < kArtistCacheTtlSec;
+    const bool all_fresh = tracks_fresh && albums_fresh;
+
     const std::string key = "artist:" + artist.id;
     {
         std::lock_guard lock(mutex_);
         active_playlist_id_ = key;
+        active_artist_ = artist;
+        active_album_.reset();
+        active_artist_albums_loading_ = false;
         snapshot_.active_kind = "artist";
         snapshot_.active_title = artist.name;
         snapshot_.active_subtitle = "Popular Tracks & Albums";
         snapshot_.active_art_url = artist.image_url;
-        snapshot_.active_tracks.clear();
-        snapshot_.active_albums.clear();
-        snapshot_.loading_view = true;
+        snapshot_.active_tracks =
+            tracks_fresh ? std::move(cached_opt->top_tracks) : std::vector<Track>{};
+        if (albums_fresh) {
+            snapshot_.active_albums = std::move(cached_opt->albums);
+            active_artist_albums_next_url_ = cached_opt->albums_next_url;
+            snapshot_.active_albums_has_more =
+                !cached_opt->albums_complete && !cached_opt->albums_next_url.empty();
+        } else {
+            snapshot_.active_albums.clear();
+            active_artist_albums_next_url_.clear();
+            snapshot_.active_albums_has_more = false;
+        }
+        snapshot_.loading_view = !all_fresh;
         snapshot_.error.reset();
     }
     notify_observers();
+    if (all_fresh) return;
 
-    enqueue_task([this, key, art = std::move(artist)]() {
+    enqueue_task([this, key, art = std::move(artist), tracks_fresh, albums_fresh]() {
         if (!spotify_api_) return;
-        auto tracks_res = spotify_api_->get_artist_top_tracks(art.id, art.name);
-        if (tracks_res) {
-            bool publish_tracks = false;
-            {
-                std::lock_guard lock(mutex_);
-                if (active_playlist_id_ == key) {
-                    snapshot_.active_tracks = std::move(*tracks_res);
-                    snapshot_.error.reset();
-                    publish_tracks = true;
+        std::expected<std::vector<Track>, AppError> tracks_res = std::vector<Track>{};
+        if (!tracks_fresh) {
+            tracks_res = spotify_api_->get_artist_top_tracks(art.id, art.name);
+            if (tracks_res) {
+                if (db_) (void)db_->save_artist_top_tracks(art.id, *tracks_res);
+                bool publish_tracks = false;
+                {
+                    std::lock_guard lock(mutex_);
+                    if (active_playlist_id_ == key) {
+                        snapshot_.active_tracks = std::move(*tracks_res);
+                        snapshot_.error.reset();
+                        publish_tracks = true;
+                    }
                 }
+                if (publish_tracks) notify_observers();
             }
-            if (publish_tracks) notify_observers();
         }
 
-        auto albums_res = spotify_api_->get_artist_albums(art.id, art.name);
-        if (!tracks_res && !albums_res) {
+        std::expected<ArtistAlbumsPage, AppError> albums_res = ArtistAlbumsPage{};
+        if (!albums_fresh) {
+            albums_res = spotify_api_->get_artist_albums_page(art.id, art.name, "", 10);
+            if (albums_res && db_) {
+                (void)db_->save_artist_albums(art.id, albums_res->albums, albums_res->next_url,
+                                              albums_res->next_url.empty());
+            }
+        }
+
+        if (!tracks_fresh && !albums_fresh && !tracks_res && !albums_res) {
             {
                 std::lock_guard lock(mutex_);
                 if (active_playlist_id_ == key) snapshot_.loading_view = false;
             }
-            return set_error(tracks_res.error(), [this, art]() { openArtist(art); });
+            return set_error(tracks_res.error(), [this, art]() { openArtist(art, true); });
         }
 
         bool still_active = false;
         {
             std::lock_guard lock(mutex_);
             if (active_playlist_id_ == key) {
-                if (albums_res) snapshot_.active_albums = std::move(*albums_res);
+                if (!albums_fresh && albums_res) {
+                    snapshot_.active_albums = std::move(albums_res->albums);
+                    active_artist_albums_next_url_ = albums_res->next_url;
+                    snapshot_.active_albums_has_more = !albums_res->next_url.empty();
+                }
                 snapshot_.loading_view = false;
                 snapshot_.error.reset();
                 still_active = true;
@@ -896,6 +986,86 @@ void AppService::openArtist(Artist artist) {
         }
         if (still_active) notify_observers();
     });
+}
+
+void AppService::loadAllArtistAlbums() {
+    std::string key;
+    Artist art;
+    std::string next_url;
+    std::vector<Album> albums;
+    {
+        std::lock_guard lock(mutex_);
+        if (snapshot_.active_kind != "artist" || !active_artist_ ||
+            active_artist_albums_next_url_.empty() || active_artist_albums_loading_) {
+            return;
+        }
+        active_artist_albums_loading_ = true;
+        snapshot_.loading_view = true;
+        key = active_playlist_id_;
+        art = *active_artist_;
+        next_url = active_artist_albums_next_url_;
+        albums = snapshot_.active_albums;
+    }
+    notify_observers();
+
+    enqueue_task([this, key, art = std::move(art), next_url = std::move(next_url),
+                  albums = std::move(albums)]() mutable {
+        if (!spotify_api_) return;
+        constexpr size_t kMaxExtraPages = 20;
+        size_t fetched_pages = 0;
+
+        while (!next_url.empty() && fetched_pages < kMaxExtraPages) {
+            {
+                std::lock_guard lock(mutex_);
+                if (active_playlist_id_ != key) {
+                    active_artist_albums_loading_ = false;
+                    return;
+                }
+            }
+            auto page = spotify_api_->get_artist_albums_page(art.id, art.name, next_url, 10);
+            if (!page) break;
+            ++fetched_pages;
+            for (auto& a : page->albums) {
+                const bool dup = std::any_of(albums.begin(), albums.end(),
+                                             [&](const Album& x) { return x.id == a.id; });
+                if (!dup) albums.push_back(std::move(a));
+            }
+            next_url = std::move(page->next_url);
+        }
+
+        if (db_) {
+            (void)db_->save_artist_albums(art.id, albums, next_url, next_url.empty());
+        }
+
+        bool still_active = false;
+        {
+            std::lock_guard lock(mutex_);
+            active_artist_albums_loading_ = false;
+            if (active_playlist_id_ == key) {
+                snapshot_.active_albums = std::move(albums);
+                active_artist_albums_next_url_ = next_url;
+                snapshot_.active_albums_has_more = !next_url.empty();
+                snapshot_.loading_view = false;
+                still_active = true;
+            }
+        }
+        if (still_active) notify_observers();
+    });
+}
+
+void AppService::refreshActiveView() {
+    std::optional<Artist> art;
+    std::optional<Album> alb;
+    {
+        std::lock_guard lock(mutex_);
+        art = active_artist_;
+        alb = active_album_;
+    }
+    if (art) {
+        openArtist(std::move(*art), true);
+    } else if (alb) {
+        openAlbum(std::move(*alb), true);
+    }
 }
 
 void AppService::search(std::string query) {

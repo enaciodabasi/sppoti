@@ -66,6 +66,7 @@ private:
     bool show_all_albums_{false};
     QString current_banner_art_{};
     QString active_playlist_id_{};
+    QString last_active_view_key_{};
 
     QWidget* filter_bar_{nullptr};
     QLineEdit* filter_input_{nullptr};
@@ -77,6 +78,7 @@ private:
     QLabel* banner_title_{nullptr};
     QLabel* banner_subtitle_{nullptr};
     QPushButton* banner_play_btn_{nullptr};
+    QPushButton* banner_refresh_btn_{nullptr};
     LoadingBar* loading_bar_{nullptr};
 
     QWidget* albums_shelf_{nullptr};
@@ -85,6 +87,7 @@ private:
 
     QWidget* all_albums_page_{nullptr};
     QLabel* all_albums_count_{nullptr};
+    QPushButton* load_more_albums_btn_{nullptr};
     QListWidget* all_albums_grid_{nullptr};
 
     QWidget* track_header_{nullptr};

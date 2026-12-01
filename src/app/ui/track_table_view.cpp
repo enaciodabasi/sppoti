@@ -194,6 +194,20 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
     });
     bannerRow->addWidget(banner_play_btn_, 0, Qt::AlignVCenter);
 
+    banner_refresh_btn_ = new QPushButton(QStringLiteral("↻ Refresh"), detail_banner_);
+    banner_refresh_btn_->setFixedHeight(30);
+    banner_refresh_btn_->setCursor(Qt::PointingHandCursor);
+    banner_refresh_btn_->setToolTip(QStringLiteral("Refresh from Spotify"));
+    banner_refresh_btn_->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #242424; color: #FFFFFF; border: none; border-radius: 15px; "
+        "padding: 0 12px; font-size: 12px; font-weight: 600; }"
+        "QPushButton:hover { background: #2F2F2F; }"));
+    connect(banner_refresh_btn_, &QPushButton::clicked, this, [this]() {
+        if (library_) library_->refreshActiveView();
+    });
+    banner_refresh_btn_->hide();
+    bannerRow->addWidget(banner_refresh_btn_, 0, Qt::AlignVCenter);
+
     bannerOuter->addLayout(bannerRow, 1);
     loading_bar_ = new LoadingBar(detail_banner_);
     bannerOuter->addWidget(loading_bar_);
@@ -219,7 +233,12 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
         "QPushButton { background: #242424; color: #FFFFFF; border: none; border-radius: 12px; "
         "padding: 0 12px; font-size: 11px; font-weight: 600; }"
         "QPushButton:hover { background: #282828; }"));
-    connect(allAlbumsBtn, &QPushButton::clicked, this, [this]() { setShowAllAlbums(true); });
+    connect(allAlbumsBtn, &QPushButton::clicked, this, [this]() {
+        setShowAllAlbums(true);
+        if (library_ && library_->activeAlbumsHasMore()) {
+            library_->loadAllArtistAlbums();
+        }
+    });
     shelfHeader->addWidget(allAlbumsBtn);
     shelfLayout->addLayout(shelfHeader);
 
@@ -250,6 +269,19 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
     all_albums_count_->setStyleSheet(QStringLiteral(
         "font-size: 12px; color: #B3B3B3; background: transparent; padding-right: 8px;"));
     allBar->addWidget(all_albums_count_);
+
+    load_more_albums_btn_ = new QPushButton(QStringLiteral("Load More"), all_albums_page_);
+    load_more_albums_btn_->setFixedHeight(26);
+    load_more_albums_btn_->setCursor(Qt::PointingHandCursor);
+    load_more_albums_btn_->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #242424; color: #FFFFFF; border: none; border-radius: 13px; "
+        "padding: 0 12px; font-size: 12px; font-weight: 600; }"
+        "QPushButton:hover { background: #2F2F2F; }"));
+    connect(load_more_albums_btn_, &QPushButton::clicked, this, [this]() {
+        if (library_) library_->loadAllArtistAlbums();
+    });
+    load_more_albums_btn_->hide();
+    allBar->addWidget(load_more_albums_btn_);
     allPageLayout->addLayout(allBar);
 
     all_albums_grid_ = makeAlbumCardList(false, all_albums_page_);
@@ -528,9 +560,10 @@ bool TrackTableView::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void TrackTableView::syncActiveView() {
-    show_all_albums_ = false;
-    clearFilter();
     if (!library_) {
+        show_all_albums_ = false;
+        last_active_view_key_.clear();
+        clearFilter();
         detail_banner_->hide();
         albums_shelf_->hide();
         all_albums_page_->hide();
@@ -538,17 +571,29 @@ void TrackTableView::syncActiveView() {
     }
 
     const QString title = library_->activeTitle();
+    const QString kind = library_->activeKind();
+    const QString viewKey = kind + QStringLiteral("|") + title;
+    const bool viewChanged = (viewKey != last_active_view_key_);
+    if (viewChanged) {
+        last_active_view_key_ = viewKey;
+        show_all_albums_ = false;
+        clearFilter();
+    }
+
     detail_banner_->setVisible(!title.isEmpty());
     banner_title_->setText(title);
-    banner_kind_->setText(library_->activeKind().toUpper());
-    banner_kind_->setVisible(!library_->activeKind().isEmpty());
+    banner_kind_->setText(kind.toUpper());
+    banner_kind_->setVisible(!kind.isEmpty());
     banner_subtitle_->setText(library_->activeSubtitle());
     banner_subtitle_->setVisible(!library_->activeSubtitle().isEmpty());
+    const bool isRefreshable =
+        (kind == QStringLiteral("artist") || kind == QStringLiteral("album"));
+    banner_refresh_btn_->setVisible(isRefreshable && !library_->loadingView());
     loading_bar_->setRunning(library_->loadingView());
 
     updateBannerArt();
     rebuildAlbumViews();
-    setShowAllAlbums(false);
+    setShowAllAlbums(show_all_albums_);
 }
 
 void TrackTableView::updateBannerArt() {
@@ -573,8 +618,13 @@ void TrackTableView::rebuildAlbumViews() {
     if (!library_) return;
 
     const QVariantList albums = library_->activeAlbums();
-    albums_shelf_title_->setText(QStringLiteral("Albums (%1)").arg(albums.size()));
-    all_albums_count_->setText(QStringLiteral("%1 albums").arg(albums.size()));
+    const bool hasMore = library_->activeAlbumsHasMore();
+    const QString suffix = hasMore ? QStringLiteral("+") : QString{};
+    albums_shelf_title_->setText(QStringLiteral("Albums (%1%2)").arg(albums.size()).arg(suffix));
+    all_albums_count_->setText(QStringLiteral("%1%2 albums").arg(albums.size()).arg(suffix));
+    if (load_more_albums_btn_) {
+        load_more_albums_btn_->setVisible(hasMore && !library_->loadingView());
+    }
 
     for (const auto& entry : albums) {
         const QVariantMap map = entry.toMap();

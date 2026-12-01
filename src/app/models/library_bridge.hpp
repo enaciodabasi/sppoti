@@ -58,6 +58,7 @@ public:
     QString activeArtUrl() const { return active_art_url_; }
     QString activeKind() const { return active_kind_; }
     QVariantList activeAlbums() const { return active_albums_; }
+    bool activeAlbumsHasMore() const noexcept { return active_albums_has_more_; }
     bool loadingView() const noexcept { return loading_view_; }
 
     Q_INVOKABLE void login() {
@@ -77,6 +78,12 @@ public:
     }
     Q_INVOKABLE void openAlbum(const QVariantMap& album);
     Q_INVOKABLE void openArtist(const QVariantMap& artist);
+    Q_INVOKABLE void loadAllArtistAlbums() {
+        if (app_service_) app_service_->loadAllArtistAlbums();
+    }
+    Q_INVOKABLE void refreshActiveView() {
+        if (app_service_) app_service_->refreshActiveView();
+    }
     Q_INVOKABLE void playActiveView() {
         if (app_service_) app_service_->playActiveView();
     }
@@ -130,7 +137,8 @@ private:
 
     std::shared_ptr<sppoti::core::AppService> app_service_;
     uint64_t sub_id_{0};
-    bool authenticated_{false}, syncing_{false}, loading_view_{false};
+    bool authenticated_{false}, syncing_{false}, loading_view_{false},
+        active_albums_has_more_{false};
     QString user_display_name_{};
     QVariantList playlists_{};
     QVariantList saved_albums_{};

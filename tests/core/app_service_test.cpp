@@ -600,5 +600,120 @@ TEST_F(AppServiceTest, AC6_AppServiceCoreIntegrationRegressionCheck) {
     EXPECT_FALSE(snap.syncing);
 }
 
+TEST_F(AppServiceTest, ArtistAlbumsLazyPaginationDiskCacheAndRefresh) {
+    std::atomic<int> top_tracks_calls{0};
+    std::atomic<int> albums_page1_calls{0};
+    std::atomic<int> albums_page2_calls{0};
+
+    auto rig = create_rig([&](const HttpRequest& req) -> std::expected<HttpResponse, AppError> {
+        if (req.url.find("/v1/search") != std::string::npos &&
+            req.url.find("type=track") != std::string::npos) {
+            ++top_tracks_calls;
+            return HttpResponse{200, {}, R"({
+                "tracks": {
+                    "items": [
+                        {"id": "tt1", "uri": "spotify:track:tt1", "name": "Hit 1", "duration_ms": 200000,
+                         "artists": [{"id": "art_cached", "name": "Cached Artist"}],
+                         "album": {"id": "alb1", "name": "Album 1", "images": []}}
+                    ]
+                }
+            })"};
+        }
+        if (req.url.find("/v1/artists/art_cached/albums") != std::string::npos &&
+            req.url.find("offset=10") != std::string::npos) {
+            ++albums_page2_calls;
+            return HttpResponse{200, {}, R"({
+                "items": [
+                    {"id": "alb2", "uri": "spotify:album:alb2", "name": "Album 2", "release_date": "2024",
+                     "total_tracks": 9, "artists": [{"name": "Cached Artist"}], "images": []}
+                ],
+                "next": null
+            })"};
+        }
+        if (req.url.find("/v1/artists/art_cached/albums") != std::string::npos) {
+            ++albums_page1_calls;
+            return HttpResponse{200, {}, R"({
+                "items": [
+                    {"id": "alb1", "uri": "spotify:album:alb1", "name": "Album 1", "release_date": "2023",
+                     "total_tracks": 10, "artists": [{"name": "Cached Artist"}], "images": []}
+                ],
+                "next": "https://api.spotify.com/v1/artists/art_cached/albums?include_groups=album,single&limit=10&offset=10"
+            })"};
+        }
+        return HttpResponse{200, {}, "{}"};
+    });
+
+    Artist art{"art_cached", "spotify:artist:art_cached", "Cached Artist", ""};
+    rig.app->openArtist(art);
+
+    ASSERT_TRUE(wait_for([&]() {
+        const auto s = rig.app->snapshot();
+        return !s.loading_view && s.active_albums.size() == 1u && s.active_albums_has_more;
+    }));
+    EXPECT_EQ(top_tracks_calls.load(), 1);
+    EXPECT_EQ(albums_page1_calls.load(), 1);
+    EXPECT_EQ(albums_page2_calls.load(), 0);
+
+    // Clicking "All Albums" triggers lazy pagination for remaining pages
+    rig.app->loadAllArtistAlbums();
+    ASSERT_TRUE(wait_for([&]() {
+        const auto s = rig.app->snapshot();
+        return !s.loading_view && s.active_albums.size() == 2u && !s.active_albums_has_more;
+    }));
+    EXPECT_EQ(albums_page2_calls.load(), 1);
+
+    // Reopening the same artist serves from SQLite with 0 API calls
+    rig.app->openLikedTracks();
+    rig.app->openArtist(art);
+    const auto cached_snap = rig.app->snapshot();
+    EXPECT_FALSE(cached_snap.loading_view);
+    EXPECT_EQ(cached_snap.active_tracks.size(), 1u);
+    EXPECT_EQ(cached_snap.active_albums.size(), 2u);
+    EXPECT_FALSE(cached_snap.active_albums_has_more);
+    EXPECT_EQ(top_tracks_calls.load(), 1);
+    EXPECT_EQ(albums_page1_calls.load(), 1);
+    EXPECT_EQ(albums_page2_calls.load(), 1);
+
+    // Manual refresh invalidates cache and re-fetches from API
+    rig.app->refreshActiveView();
+    ASSERT_TRUE(wait_for([&]() {
+        const auto s = rig.app->snapshot();
+        return !s.loading_view && top_tracks_calls.load() == 2 && albums_page1_calls.load() == 2;
+    }));
+}
+
+TEST_F(AppServiceTest, AlbumTracksServedFromDiskCacheOnRepeatOpen) {
+    std::atomic<int> album_calls{0};
+    auto rig = create_rig([&](const HttpRequest& req) -> std::expected<HttpResponse, AppError> {
+        if (req.url.find("/v1/albums/alb_cached/tracks") != std::string::npos) {
+            ++album_calls;
+            return HttpResponse{200, {}, R"({
+                "items": [
+                    {"id": "at1", "uri": "spotify:track:at1", "name": "Track 1", "duration_ms": 180000,
+                     "artists": [{"id": "art1", "name": "Artist 1"}]}
+                ],
+                "next": null
+            })"};
+        }
+        return HttpResponse{200, {}, "{}"};
+    });
+
+    Album alb{"alb_cached", "spotify:album:alb_cached", "Cached Album", "Artist 1", "", "2024", 1};
+    rig.app->openAlbum(alb);
+    ASSERT_TRUE(wait_for([&]() {
+        const auto s = rig.app->snapshot();
+        return !s.loading_view && s.active_tracks.size() == 1u;
+    }));
+    EXPECT_EQ(album_calls.load(), 1);
+
+    rig.app->openLikedTracks();
+    rig.app->openAlbum(alb);
+    const auto snap = rig.app->snapshot();
+    EXPECT_FALSE(snap.loading_view);
+    ASSERT_EQ(snap.active_tracks.size(), 1u);
+    EXPECT_EQ(snap.active_tracks[0].id, "at1");
+    EXPECT_EQ(album_calls.load(), 1);
+}
+
 }  // namespace
 }  // namespace sppoti::core

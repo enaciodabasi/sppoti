@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS lyrics_cache(track_id TEXT PRIMARY KEY,synced_lrc TEX
 CREATE TABLE IF NOT EXISTS recent_plays(track_id TEXT PRIMARY KEY,played_at INTEGER NOT NULL,FOREIGN KEY(track_id)REFERENCES tracks(id)ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS saved_albums(id TEXT PRIMARY KEY,uri TEXT NOT NULL,name TEXT NOT NULL,artist TEXT NOT NULL,art_url TEXT,release_date TEXT,total_tracks INTEGER NOT NULL,position INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS followed_artists(id TEXT PRIMARY KEY,uri TEXT NOT NULL,name TEXT NOT NULL,image_url TEXT,position INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS artist_cache(artist_id TEXT PRIMARY KEY,top_tracks_fetched_at INTEGER NOT NULL DEFAULT 0,albums_fetched_at INTEGER NOT NULL DEFAULT 0,albums_next_url TEXT NOT NULL DEFAULT '',albums_complete INTEGER NOT NULL DEFAULT 0,last_accessed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS artist_top_tracks(artist_id TEXT NOT NULL,position INTEGER NOT NULL,track_id TEXT NOT NULL,PRIMARY KEY(artist_id,position),FOREIGN KEY(artist_id)REFERENCES artist_cache(artist_id)ON DELETE CASCADE,FOREIGN KEY(track_id)REFERENCES tracks(id));
+CREATE TABLE IF NOT EXISTS artist_albums(artist_id TEXT NOT NULL,position INTEGER NOT NULL,album_id TEXT NOT NULL,uri TEXT NOT NULL,name TEXT NOT NULL,artist TEXT NOT NULL,art_url TEXT,release_date TEXT,total_tracks INTEGER NOT NULL,PRIMARY KEY(artist_id,position),FOREIGN KEY(artist_id)REFERENCES artist_cache(artist_id)ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS album_cache(album_id TEXT PRIMARY KEY,fetched_at INTEGER NOT NULL,last_accessed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS album_tracks(album_id TEXT NOT NULL,position INTEGER NOT NULL,track_id TEXT NOT NULL,PRIMARY KEY(album_id,position),FOREIGN KEY(album_id)REFERENCES album_cache(album_id)ON DELETE CASCADE,FOREIGN KEY(track_id)REFERENCES tracks(id));
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(title,artist,album,content='tracks',content_rowid='rowid',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS tracks_ai AFTER INSERT ON tracks BEGIN INSERT INTO tracks_fts(rowid,title,artist,album)VALUES(new.rowid,new.title,new.artist,new.album);END;
 CREATE TRIGGER IF NOT EXISTS tracks_ad AFTER DELETE ON tracks BEGIN INSERT INTO tracks_fts(tracks_fts,rowid,title,artist,album)VALUES('delete',old.rowid,old.title,old.artist,old.album);END;
@@ -476,6 +481,233 @@ Res<std::vector<Artist>> LibraryDb::load_followed_artists() const {
     }
     return rc == SQLITE_DONE ? Res<std::vector<Artist>>(std::move(out))
                              : std::unexpected(err_of(db_));
+}
+
+Res<void> LibraryDb::save_artist_top_tracks(std::string_view artist_id,
+                                            std::span<const Track> tracks,
+                                            size_t max_cached_artists) {
+    if (artist_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        if (auto r = upsert_tracks_tx(db_, tracks, false); !r) return r;
+        {
+            auto s =
+                prep_bind(db_,
+                          "INSERT INTO artist_cache(artist_id,top_tracks_fetched_at,last_accessed)"
+                          "VALUES(?,unixepoch(),unixepoch())"
+                          "ON CONFLICT(artist_id)DO UPDATE SET top_tracks_fetched_at=unixepoch(),"
+                          "last_accessed=unixepoch();",
+                          artist_id);
+            if (!s) return std::unexpected(s.error());
+            if (sqlite3_step(s->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        {
+            auto d = prep_bind(db_, "DELETE FROM artist_top_tracks WHERE artist_id=?;", artist_id);
+            if (!d) return std::unexpected(d.error());
+            if (sqlite3_step(d->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        auto ins = prep_bind(
+            db_, "INSERT INTO artist_top_tracks(artist_id,position,track_id)VALUES(?,?,?);");
+        if (!ins) return std::unexpected(ins.error());
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            if (auto r = step(db_, ins->get(), artist_id, i, tracks[i].id); !r) return r;
+        }
+        if (max_cached_artists > 0) {
+            auto p = prep_bind(
+                db_,
+                "DELETE FROM artist_cache WHERE artist_id NOT IN ("
+                "SELECT artist_id FROM artist_cache ORDER BY last_accessed DESC,rowid DESC LIMIT "
+                "?);",
+                max_cached_artists);
+            if (!p) return std::unexpected(p.error());
+            if (sqlite3_step(p->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        return {};
+    });
+}
+
+Res<void> LibraryDb::save_artist_albums(std::string_view artist_id, std::span<const Album> albums,
+                                        std::string_view next_url, bool complete,
+                                        size_t max_cached_artists) {
+    if (artist_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        {
+            auto s = prep_bind(
+                db_,
+                "INSERT INTO artist_cache(artist_id,albums_fetched_at,albums_next_url,"
+                "albums_complete,last_accessed)VALUES(?,unixepoch(),?,?,unixepoch())"
+                "ON CONFLICT(artist_id)DO UPDATE SET albums_fetched_at=unixepoch(),"
+                "albums_next_url=excluded.albums_next_url,albums_complete=excluded.albums_complete,"
+                "last_accessed=unixepoch();",
+                artist_id, next_url, static_cast<uint32_t>(complete ? 1 : 0));
+            if (!s) return std::unexpected(s.error());
+            if (sqlite3_step(s->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        {
+            auto d = prep_bind(db_, "DELETE FROM artist_albums WHERE artist_id=?;", artist_id);
+            if (!d) return std::unexpected(d.error());
+            if (sqlite3_step(d->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        auto ins = prep_bind(
+            db_,
+            "INSERT INTO artist_albums(artist_id,position,album_id,uri,name,artist,art_url,"
+            "release_date,total_tracks)VALUES(?,?,?,?,?,?,?,?,?);");
+        if (!ins) return std::unexpected(ins.error());
+        for (size_t i = 0; i < albums.size(); ++i) {
+            const auto& a = albums[i];
+            if (auto r = step(db_, ins->get(), artist_id, i, a.id, a.uri, a.name, a.artist,
+                              a.art_url, a.release_date, a.total_tracks);
+                !r)
+                return r;
+        }
+        if (max_cached_artists > 0) {
+            auto p = prep_bind(
+                db_,
+                "DELETE FROM artist_cache WHERE artist_id NOT IN ("
+                "SELECT artist_id FROM artist_cache ORDER BY last_accessed DESC,rowid DESC LIMIT "
+                "?);",
+                max_cached_artists);
+            if (!p) return std::unexpected(p.error());
+            if (sqlite3_step(p->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        return {};
+    });
+}
+
+Res<std::optional<CachedArtistData>> LibraryDb::load_artist_cache(
+    std::string_view artist_id) const {
+    if (artist_id.empty()) return std::optional<CachedArtistData>{};
+    std::lock_guard l(mutex_);
+    auto meta =
+        prep_bind(db_,
+                  "SELECT top_tracks_fetched_at,albums_fetched_at,albums_next_url,albums_complete "
+                  "FROM artist_cache WHERE artist_id=?;",
+                  artist_id);
+    if (!meta) return std::unexpected(meta.error());
+    int rc = sqlite3_step(meta->get());
+    if (rc == SQLITE_DONE) return std::optional<CachedArtistData>{};
+    if (rc != SQLITE_ROW) return std::unexpected(err_of(db_));
+
+    CachedArtistData out;
+    out.top_tracks_fetched_at = sqlite3_column_int64(meta->get(), 0);
+    out.albums_fetched_at = sqlite3_column_int64(meta->get(), 1);
+    out.albums_next_url = col(meta->get(), 2);
+    out.albums_complete = (sqlite3_column_int64(meta->get(), 3) != 0);
+
+    auto tracks_res = read_tracks(
+        db_,
+        "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms,"
+        "COALESCE(t.album_id,''),COALESCE(t.artist_id,'') "
+        "FROM artist_top_tracks att JOIN tracks t ON t.id=att.track_id WHERE att.artist_id=? "
+        "ORDER BY att.position ASC;",
+        artist_id);
+    if (!tracks_res) return std::unexpected(tracks_res.error());
+    out.top_tracks = std::move(*tracks_res);
+
+    auto alb_s = prep_bind(db_,
+                           "SELECT album_id,uri,name,artist,art_url,release_date,total_tracks "
+                           "FROM artist_albums WHERE artist_id=? ORDER BY position ASC;",
+                           artist_id);
+    if (!alb_s) return std::unexpected(alb_s.error());
+    while ((rc = sqlite3_step(alb_s->get())) == SQLITE_ROW) {
+        out.albums.push_back({col(alb_s->get(), 0), col(alb_s->get(), 1), col(alb_s->get(), 2),
+                              col(alb_s->get(), 3), col(alb_s->get(), 4), col(alb_s->get(), 5),
+                              uint32_t(sqlite3_column_int64(alb_s->get(), 6))});
+    }
+    if (rc != SQLITE_DONE) return std::unexpected(err_of(db_));
+
+    if (auto touch =
+            prep_bind(db_, "UPDATE artist_cache SET last_accessed=unixepoch() WHERE artist_id=?;",
+                      artist_id)) {
+        sqlite3_step(touch->get());
+    }
+    return std::optional<CachedArtistData>{std::move(out)};
+}
+
+Res<void> LibraryDb::invalidate_artist_cache(std::string_view artist_id) {
+    if (artist_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(db_, "DELETE FROM artist_cache WHERE artist_id=?;", artist_id);
+    if (!s) return std::unexpected(s.error());
+    return sqlite3_step(s->get()) == SQLITE_DONE ? Res<void>{} : std::unexpected(err_of(db_));
+}
+
+Res<void> LibraryDb::save_album_tracks(std::string_view album_id, std::span<const Track> tracks,
+                                       size_t max_cached_albums) {
+    if (album_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    return in_tx(db_, [&] -> Res<void> {
+        if (auto r = upsert_tracks_tx(db_, tracks, false); !r) return r;
+        {
+            auto s = prep_bind(db_,
+                               "INSERT INTO album_cache(album_id,fetched_at,last_accessed)"
+                               "VALUES(?,unixepoch(),unixepoch())"
+                               "ON CONFLICT(album_id)DO UPDATE SET fetched_at=unixepoch(),"
+                               "last_accessed=unixepoch();",
+                               album_id);
+            if (!s) return std::unexpected(s.error());
+            if (sqlite3_step(s->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        {
+            auto d = prep_bind(db_, "DELETE FROM album_tracks WHERE album_id=?;", album_id);
+            if (!d) return std::unexpected(d.error());
+            if (sqlite3_step(d->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        auto ins =
+            prep_bind(db_, "INSERT INTO album_tracks(album_id,position,track_id)VALUES(?,?,?);");
+        if (!ins) return std::unexpected(ins.error());
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            if (auto r = step(db_, ins->get(), album_id, i, tracks[i].id); !r) return r;
+        }
+        if (max_cached_albums > 0) {
+            auto p = prep_bind(
+                db_,
+                "DELETE FROM album_cache WHERE album_id NOT IN ("
+                "SELECT album_id FROM album_cache ORDER BY last_accessed DESC,rowid DESC LIMIT ?);",
+                max_cached_albums);
+            if (!p) return std::unexpected(p.error());
+            if (sqlite3_step(p->get()) != SQLITE_DONE) return std::unexpected(err_of(db_));
+        }
+        return {};
+    });
+}
+
+Res<std::optional<CachedAlbumTracks>> LibraryDb::load_album_tracks(
+    std::string_view album_id) const {
+    if (album_id.empty()) return std::optional<CachedAlbumTracks>{};
+    std::lock_guard l(mutex_);
+    auto meta = prep_bind(db_, "SELECT fetched_at FROM album_cache WHERE album_id=?;", album_id);
+    if (!meta) return std::unexpected(meta.error());
+    int rc = sqlite3_step(meta->get());
+    if (rc == SQLITE_DONE) return std::optional<CachedAlbumTracks>{};
+    if (rc != SQLITE_ROW) return std::unexpected(err_of(db_));
+
+    CachedAlbumTracks out;
+    out.fetched_at = sqlite3_column_int64(meta->get(), 0);
+    auto tracks_res =
+        read_tracks(db_,
+                    "SELECT t.id,t.uri,t.title,t.artist,t.album,t.art_url,t.duration_ms,"
+                    "COALESCE(t.album_id,''),COALESCE(t.artist_id,'') "
+                    "FROM album_tracks at JOIN tracks t ON t.id=at.track_id WHERE at.album_id=? "
+                    "ORDER BY at.position ASC;",
+                    album_id);
+    if (!tracks_res) return std::unexpected(tracks_res.error());
+    out.tracks = std::move(*tracks_res);
+
+    if (auto touch = prep_bind(
+            db_, "UPDATE album_cache SET last_accessed=unixepoch() WHERE album_id=?;", album_id)) {
+        sqlite3_step(touch->get());
+    }
+    return std::optional<CachedAlbumTracks>{std::move(out)};
+}
+
+Res<void> LibraryDb::invalidate_album_cache(std::string_view album_id) {
+    if (album_id.empty()) return {};
+    std::lock_guard l(mutex_);
+    auto s = prep_bind(db_, "DELETE FROM album_cache WHERE album_id=?;", album_id);
+    if (!s) return std::unexpected(s.error());
+    return sqlite3_step(s->get()) == SQLITE_DONE ? Res<void>{} : std::unexpected(err_of(db_));
 }
 
 }  // namespace sppoti::core

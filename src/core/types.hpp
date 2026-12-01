@@ -102,6 +102,7 @@ struct StateSnapshot {
     std::vector<Artist> followed_artists{};
     std::vector<Track> active_tracks{};
     std::vector<Album> active_albums{};
+    bool active_albums_has_more{false};
     std::string active_title{};
     std::string active_subtitle{};
     std::string active_art_url{};

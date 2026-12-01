@@ -143,5 +143,54 @@ TEST_F(LibraryDbTest, AC1_PlaylistTracksDoNotLeakIntoLikedTracks) {
     EXPECT_EQ((*liked_after)[0].id, "trk_pl_only");
 }
 
+TEST_F(LibraryDbTest, ArtistAndAlbumCacheRoundTripAndLruEviction) {
+    auto db = LibraryDb::open(":memory:");
+    ASSERT_TRUE(db.has_value());
+
+    Track t1{"t1", "spotify:track:t1", "Song 1", "Art 1", "Alb 1", "", 180000};
+    Album a1{"alb1", "spotify:album:alb1", "Alb 1", "Art 1", "", "2024", 10};
+    Album a2{"alb2", "spotify:album:alb2", "Alb 2", "Art 1", "", "2025", 12};
+
+    ASSERT_TRUE(db->save_artist_top_tracks("art1", std::span(&t1, 1), 2).has_value());
+    std::vector<Album> albums{a1, a2};
+    ASSERT_TRUE(db->save_artist_albums("art1", albums, "https://api.spotify.com/v1/next", false, 2)
+                    .has_value());
+
+    auto loaded = db->load_artist_cache("art1");
+    ASSERT_TRUE(loaded.has_value());
+    ASSERT_TRUE(loaded->has_value());
+    EXPECT_EQ((*loaded)->top_tracks.size(), 1u);
+    EXPECT_EQ((*loaded)->albums.size(), 2u);
+    EXPECT_EQ((*loaded)->albums_next_url, "https://api.spotify.com/v1/next");
+    EXPECT_FALSE((*loaded)->albums_complete);
+    EXPECT_GT((*loaded)->top_tracks_fetched_at, 0);
+    EXPECT_GT((*loaded)->albums_fetched_at, 0);
+
+    // LRU eviction with max_cached_artists = 2: insert art2, art3 -> art1 evicted
+    ASSERT_TRUE(db->save_artist_albums("art2", albums, "", true, 2).has_value());
+    ASSERT_TRUE(db->save_artist_albums("art3", albums, "", true, 2).has_value());
+    auto evicted = db->load_artist_cache("art1");
+    ASSERT_TRUE(evicted.has_value());
+    EXPECT_FALSE(evicted->has_value());
+    auto kept = db->load_artist_cache("art3");
+    ASSERT_TRUE(kept.has_value());
+    ASSERT_TRUE(kept->has_value());
+    EXPECT_TRUE((*kept)->albums_complete);
+
+    // Album tracks cache + invalidation
+    ASSERT_TRUE(db->save_album_tracks("alb1", std::span(&t1, 1), 2).has_value());
+    auto alb_loaded = db->load_album_tracks("alb1");
+    ASSERT_TRUE(alb_loaded.has_value());
+    ASSERT_TRUE(alb_loaded->has_value());
+    ASSERT_EQ((*alb_loaded)->tracks.size(), 1u);
+    EXPECT_EQ((*alb_loaded)->tracks[0].id, "t1");
+    EXPECT_GT((*alb_loaded)->fetched_at, 0);
+
+    ASSERT_TRUE(db->invalidate_album_cache("alb1").has_value());
+    auto alb_after = db->load_album_tracks("alb1");
+    ASSERT_TRUE(alb_after.has_value());
+    EXPECT_FALSE(alb_after->has_value());
+}
+
 }  // namespace
 }  // namespace sppoti::core

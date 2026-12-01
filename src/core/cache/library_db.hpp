@@ -15,6 +15,20 @@ struct sqlite3;
 
 namespace sppoti::core {
 
+struct CachedArtistData {
+    std::vector<Track> top_tracks{};
+    std::vector<Album> albums{};
+    std::string albums_next_url{};
+    bool albums_complete{false};
+    int64_t top_tracks_fetched_at{0};
+    int64_t albums_fetched_at{0};
+};
+
+struct CachedAlbumTracks {
+    std::vector<Track> tracks{};
+    int64_t fetched_at{0};
+};
+
 class LibraryDb {
 public:
     static std::expected<LibraryDb, AppError> open(const std::filesystem::path& db_path);
@@ -45,6 +59,24 @@ public:
     std::expected<std::vector<Album>, AppError> load_saved_albums() const;
     std::expected<void, AppError> replace_followed_artists(std::span<const Artist> artists);
     std::expected<std::vector<Artist>, AppError> load_followed_artists() const;
+
+    std::expected<void, AppError> save_artist_top_tracks(std::string_view artist_id,
+                                                         std::span<const Track> tracks,
+                                                         size_t max_cached_artists = 200);
+    std::expected<void, AppError> save_artist_albums(std::string_view artist_id,
+                                                     std::span<const Album> albums,
+                                                     std::string_view next_url, bool complete,
+                                                     size_t max_cached_artists = 200);
+    std::expected<std::optional<CachedArtistData>, AppError> load_artist_cache(
+        std::string_view artist_id) const;
+    std::expected<void, AppError> invalidate_artist_cache(std::string_view artist_id);
+
+    std::expected<void, AppError> save_album_tracks(std::string_view album_id,
+                                                    std::span<const Track> tracks,
+                                                    size_t max_cached_albums = 500);
+    std::expected<std::optional<CachedAlbumTracks>, AppError> load_album_tracks(
+        std::string_view album_id) const;
+    std::expected<void, AppError> invalidate_album_cache(std::string_view album_id);
 
 private:
     explicit LibraryDb(sqlite3* db) noexcept : db_(db) {}

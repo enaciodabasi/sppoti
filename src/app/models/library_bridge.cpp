@@ -167,12 +167,14 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
     const QString art = QString::fromStdString(snap.active_art_url);
     const QString kind = QString::fromStdString(snap.active_kind);
     if (active_title_ != title || active_subtitle_ != subtitle || active_art_url_ != art ||
-        active_kind_ != kind || loading_view_ != snap.loading_view) {
+        active_kind_ != kind || loading_view_ != snap.loading_view ||
+        active_albums_has_more_ != snap.active_albums_has_more) {
         active_title_ = title;
         active_subtitle_ = subtitle;
         active_art_url_ = art;
         active_kind_ = kind;
         loading_view_ = snap.loading_view;
+        active_albums_has_more_ = snap.active_albums_has_more;
         active_view_changed = true;
     }
     if (active_view_changed) {

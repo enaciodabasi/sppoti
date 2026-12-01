@@ -17,6 +17,11 @@
 
 namespace sppoti::core {
 
+struct ArtistAlbumsPage {
+    std::vector<Album> albums{};
+    std::string next_url{};
+};
+
 class SpotifyApi {
 public:
     explicit SpotifyApi(std::shared_ptr<IHttpClient> http, std::shared_ptr<OAuthClient> oauth);
@@ -35,6 +40,9 @@ public:
     std::expected<std::vector<Album>, AppError> get_artist_albums(std::string_view artist_id,
                                                                   std::string_view artist_name = "",
                                                                   uint32_t limit = 10);
+    std::expected<ArtistAlbumsPage, AppError> get_artist_albums_page(
+        std::string_view artist_id, std::string_view artist_name = "",
+        std::string_view next_url = "", uint32_t limit = 10);
     std::expected<SearchResults, AppError> search(std::string_view query, uint32_t limit = 10);
     std::expected<void, AppError> save_track(std::string_view track_id);
     std::expected<void, AppError> remove_saved_track(std::string_view track_id);
@@ -59,6 +67,7 @@ private:
     std::shared_ptr<OAuthClient> oauth_;
     std::function<void(std::chrono::milliseconds)> sleep_fn_;
     std::atomic<bool> cancelled_{false};
+    std::atomic<bool> artist_albums_limit_10_{false};
     std::mutex cancel_mutex_;
     std::condition_variable cancel_cv_;
 };

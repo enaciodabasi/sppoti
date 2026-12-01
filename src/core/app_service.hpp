@@ -69,8 +69,10 @@ public:
     void refreshLibrary();
     void openLikedTracks();
     void openPlaylist(std::string playlist_id);
-    void openAlbum(Album album);
-    void openArtist(Artist artist);
+    void openAlbum(Album album, bool force_refresh = false);
+    void openArtist(Artist artist, bool force_refresh = false);
+    void loadAllArtistAlbums();
+    void refreshActiveView();
     void search(std::string query);
     std::vector<Track> filterLocalTracks(std::string_view query, size_t limit = 100) const;
 
@@ -126,6 +128,10 @@ private:
     std::atomic<bool> login_in_progress_{false};
     std::string pending_auth_url_{};
     std::string active_playlist_id_{};
+    std::optional<Artist> active_artist_{};
+    std::optional<Album> active_album_{};
+    std::string active_artist_albums_next_url_{};
+    bool active_artist_albums_loading_{false};
 
     mutable std::mutex mutex_;
     StateSnapshot snapshot_;
