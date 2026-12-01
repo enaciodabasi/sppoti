@@ -53,6 +53,8 @@ public:
     QVariantList followedArtists() const { return followed_artists_; }
     QVariantList searchAlbums() const { return search_albums_; }
     QVariantList searchArtists() const { return search_artists_; }
+    QVariantList recentAlbums() const { return recent_albums_; }
+    QVariantList recentArtists() const { return recent_artists_; }
     QString activeTitle() const { return active_title_; }
     QString activeSubtitle() const { return active_subtitle_; }
     QString activeArtUrl() const { return active_art_url_; }
@@ -129,6 +131,7 @@ signals:
     void playlistsChanged();
     void savedLibraryChanged();
     void searchResultsChanged();
+    void recentCachedChanged();
     void activeViewChanged();
     void likedTracksChanged();
 
@@ -145,6 +148,8 @@ private:
     QVariantList followed_artists_{};
     QVariantList search_albums_{};
     QVariantList search_artists_{};
+    QVariantList recent_albums_{};
+    QVariantList recent_artists_{};
     QString active_title_{}, active_subtitle_{}, active_art_url_{}, active_kind_{};
     QVariantList active_albums_{};
     std::vector<sppoti::core::Playlist> last_playlists_{};
@@ -152,6 +157,8 @@ private:
     std::vector<sppoti::core::Artist> last_followed_artists_{};
     std::vector<sppoti::core::Album> last_search_albums_{};
     std::vector<sppoti::core::Artist> last_search_artists_{};
+    std::vector<sppoti::core::Album> last_recent_albums_{};
+    std::vector<sppoti::core::Artist> last_recent_artists_{};
     std::vector<sppoti::core::Album> last_active_albums_{};
     std::unordered_set<std::string> liked_ids_{};
     TrackListModel* active_tracks_model_{nullptr};

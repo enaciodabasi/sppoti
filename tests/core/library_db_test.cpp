@@ -190,6 +190,22 @@ TEST_F(LibraryDbTest, ArtistAndAlbumCacheRoundTripAndLruEviction) {
     auto alb_after = db->load_album_tracks("alb1");
     ASSERT_TRUE(alb_after.has_value());
     EXPECT_FALSE(alb_after->has_value());
+
+    // Touch metadata and load recent cached artists / albums
+    Artist ra{"art3", "spotify:artist:art3", "Recent Artist 3", "https://img/a3"};
+    ASSERT_TRUE(db->touch_artist_cache(ra, 10).has_value());
+    auto recent_art = db->load_recent_cached_artists(10);
+    ASSERT_TRUE(recent_art.has_value());
+    ASSERT_EQ(recent_art->size(), 1u);
+    EXPECT_EQ((*recent_art)[0].id, "art3");
+    EXPECT_EQ((*recent_art)[0].name, "Recent Artist 3");
+
+    ASSERT_TRUE(db->touch_album_cache(a2, 10).has_value());
+    auto recent_alb = db->load_recent_cached_albums(10);
+    ASSERT_TRUE(recent_alb.has_value());
+    ASSERT_EQ(recent_alb->size(), 1u);
+    EXPECT_EQ((*recent_alb)[0].id, "alb2");
+    EXPECT_EQ((*recent_alb)[0].name, "Alb 2");
 }
 
 }  // namespace

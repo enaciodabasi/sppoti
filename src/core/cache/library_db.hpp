@@ -70,6 +70,10 @@ public:
     std::expected<std::optional<CachedArtistData>, AppError> load_artist_cache(
         std::string_view artist_id) const;
     std::expected<void, AppError> invalidate_artist_cache(std::string_view artist_id);
+    std::expected<void, AppError> touch_artist_cache(const Artist& artist,
+                                                     size_t max_cached_artists = 200);
+    std::expected<std::vector<Artist>, AppError> load_recent_cached_artists(
+        size_t limit = 15) const;
 
     std::expected<void, AppError> save_album_tracks(std::string_view album_id,
                                                     std::span<const Track> tracks,
@@ -77,6 +81,9 @@ public:
     std::expected<std::optional<CachedAlbumTracks>, AppError> load_album_tracks(
         std::string_view album_id) const;
     std::expected<void, AppError> invalidate_album_cache(std::string_view album_id);
+    std::expected<void, AppError> touch_album_cache(const Album& album,
+                                                    size_t max_cached_albums = 500);
+    std::expected<std::vector<Album>, AppError> load_recent_cached_albums(size_t limit = 15) const;
 
 private:
     explicit LibraryDb(sqlite3* db) noexcept : db_(db) {}

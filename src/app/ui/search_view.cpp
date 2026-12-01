@@ -113,7 +113,13 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
         }
     });
 
-    connect(search_input_, &QLineEdit::textChanged, this, [this]() { debounce_timer_->start(); });
+    connect(search_input_, &QLineEdit::textChanged, this, [this]() {
+        debounce_timer_->start();
+        if (search_input_->text().trimmed().isEmpty()) {
+            rebuildShelves();
+            updateTracksSection();
+        }
+    });
     connect(search_input_, &QLineEdit::returnPressed, this, [this]() {
         debounce_timer_->stop();
         const QString q = search_input_->text().trimmed();
@@ -139,9 +145,10 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
     auto* artSecLayout = new QVBoxLayout(artists_section_);
     artSecLayout->setContentsMargins(16, 0, 16, 0);
     artSecLayout->setSpacing(8);
-    auto* artHeader = new QLabel(QStringLiteral("Artists"), artists_section_);
-    artHeader->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: 700; color: #FFFFFF;"));
-    artSecLayout->addWidget(artHeader);
+    artists_title_ = new QLabel(QStringLiteral("Artists"), artists_section_);
+    artists_title_->setStyleSheet(
+        QStringLiteral("font-size: 16px; font-weight: 700; color: #FFFFFF;"));
+    artSecLayout->addWidget(artists_title_);
     artists_list_ = makeShelfList(92, 136, 148, artists_section_);
     artSecLayout->addWidget(artists_list_);
     artists_section_->hide();
@@ -152,9 +159,10 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
     auto* albSecLayout = new QVBoxLayout(albums_section_);
     albSecLayout->setContentsMargins(16, 0, 16, 0);
     albSecLayout->setSpacing(8);
-    auto* albHeader = new QLabel(QStringLiteral("Albums"), albums_section_);
-    albHeader->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: 700; color: #FFFFFF;"));
-    albSecLayout->addWidget(albHeader);
+    albums_title_ = new QLabel(QStringLiteral("Albums"), albums_section_);
+    albums_title_->setStyleSheet(
+        QStringLiteral("font-size: 16px; font-weight: 700; color: #FFFFFF;"));
+    albSecLayout->addWidget(albums_title_);
     albums_list_ = makeShelfList(116, 148, 176, albums_section_);
     albSecLayout->addWidget(albums_list_);
     albums_section_->hide();
@@ -263,6 +271,7 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
                     &SearchView::updateTracksSection);
         }
         connect(library_, &LibraryBridge::searchResultsChanged, this, &SearchView::rebuildShelves);
+        connect(library_, &LibraryBridge::recentCachedChanged, this, &SearchView::rebuildShelves);
     }
 
     if (art_loader_) {
@@ -324,7 +333,14 @@ void SearchView::rebuildShelves() {
     albums_list_->clear();
     if (!library_) return;
 
-    const QVariantList artists = library_->searchArtists();
+    const bool showingRecent = search_input_->text().trimmed().isEmpty();
+    artists_title_->setText(showingRecent ? QStringLiteral("Recent Artists")
+                                          : QStringLiteral("Artists"));
+    albums_title_->setText(showingRecent ? QStringLiteral("Recent Albums")
+                                         : QStringLiteral("Albums"));
+
+    const QVariantList artists =
+        showingRecent ? library_->recentArtists() : library_->searchArtists();
     artists_section_->setVisible(!artists.isEmpty());
     for (const auto& entry : artists) {
         const QVariantMap map = entry.toMap();
@@ -345,7 +361,7 @@ void SearchView::rebuildShelves() {
         item->setSizeHint(QSize(124, 144));
     }
 
-    const QVariantList albums = library_->searchAlbums();
+    const QVariantList albums = showingRecent ? library_->recentAlbums() : library_->searchAlbums();
     albums_section_->setVisible(!albums.isEmpty());
     for (const auto& entry : albums) {
         const QVariantMap map = entry.toMap();
@@ -372,7 +388,8 @@ void SearchView::rebuildShelves() {
 }
 
 void SearchView::updateTracksSection() {
-    const int rows = tracks_list_->model() ? tracks_list_->model()->rowCount() : 0;
+    const bool hasQuery = !search_input_->text().trimmed().isEmpty();
+    const int rows = (hasQuery && tracks_list_->model()) ? tracks_list_->model()->rowCount() : 0;
     tracks_section_->setVisible(rows > 0);
     tracks_list_->setFixedHeight(rows * 48);
 }

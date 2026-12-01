@@ -670,6 +670,8 @@ TEST_F(AppServiceTest, ArtistAlbumsLazyPaginationDiskCacheAndRefresh) {
     EXPECT_EQ(cached_snap.active_tracks.size(), 1u);
     EXPECT_EQ(cached_snap.active_albums.size(), 2u);
     EXPECT_FALSE(cached_snap.active_albums_has_more);
+    ASSERT_EQ(cached_snap.recent_artists.size(), 1u);
+    EXPECT_EQ(cached_snap.recent_artists[0].id, "art_cached");
     EXPECT_EQ(top_tracks_calls.load(), 1);
     EXPECT_EQ(albums_page1_calls.load(), 1);
     EXPECT_EQ(albums_page2_calls.load(), 1);
@@ -712,6 +714,8 @@ TEST_F(AppServiceTest, AlbumTracksServedFromDiskCacheOnRepeatOpen) {
     EXPECT_FALSE(snap.loading_view);
     ASSERT_EQ(snap.active_tracks.size(), 1u);
     EXPECT_EQ(snap.active_tracks[0].id, "at1");
+    ASSERT_EQ(snap.recent_albums.size(), 1u);
+    EXPECT_EQ(snap.recent_albums[0].id, "alb_cached");
     EXPECT_EQ(album_calls.load(), 1);
 }
 

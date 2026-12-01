@@ -121,6 +121,12 @@ AppService::AppService(AppServiceDeps deps)
         if (auto art = db_->load_followed_artists(); art) {
             snapshot_.followed_artists = std::move(*art);
         }
+        if (auto rart = db_->load_recent_cached_artists(15); rart) {
+            snapshot_.recent_artists = std::move(*rart);
+        }
+        if (auto ralb = db_->load_recent_cached_albums(15); ralb) {
+            snapshot_.recent_albums = std::move(*ralb);
+        }
     }
     snapshot_.active_title = "Liked Songs";
     snapshot_.active_kind = "liked";
@@ -821,9 +827,18 @@ void AppService::openAlbum(Album album, bool force_refresh) {
     }
 
     std::optional<CachedAlbumTracks> cached_opt;
-    if (!force_refresh && db_) {
-        if (auto c = db_->load_album_tracks(album.id); c && *c) {
-            cached_opt = std::move(*c);
+    std::vector<Album> recent_albums;
+    bool has_recent_albums = false;
+    if (db_) {
+        if (!force_refresh) {
+            if (auto c = db_->load_album_tracks(album.id); c && *c) {
+                cached_opt = std::move(*c);
+            }
+        }
+        (void)db_->touch_album_cache(album);
+        if (auto ra = db_->load_recent_cached_albums(15); ra) {
+            recent_albums = std::move(*ra);
+            has_recent_albums = true;
         }
     }
     const bool cache_fresh = cached_opt && cached_opt->fetched_at > 0 &&
@@ -846,6 +861,7 @@ void AppService::openAlbum(Album album, bool force_refresh) {
             cache_fresh ? std::move(cached_opt->tracks) : std::vector<Track>{};
         snapshot_.active_albums.clear();
         snapshot_.active_albums_has_more = false;
+        if (has_recent_albums) snapshot_.recent_albums = std::move(recent_albums);
         snapshot_.loading_view = !cache_fresh;
         snapshot_.error.reset();
     }
@@ -893,9 +909,18 @@ void AppService::openArtist(Artist artist, bool force_refresh) {
     }
 
     std::optional<CachedArtistData> cached_opt;
-    if (!force_refresh && db_) {
-        if (auto c = db_->load_artist_cache(artist.id); c && *c) {
-            cached_opt = std::move(*c);
+    std::vector<Artist> recent_artists;
+    bool has_recent_artists = false;
+    if (db_) {
+        if (!force_refresh) {
+            if (auto c = db_->load_artist_cache(artist.id); c && *c) {
+                cached_opt = std::move(*c);
+            }
+        }
+        (void)db_->touch_artist_cache(artist);
+        if (auto ra = db_->load_recent_cached_artists(15); ra) {
+            recent_artists = std::move(*ra);
+            has_recent_artists = true;
         }
     }
     const bool tracks_fresh = cached_opt && cached_opt->top_tracks_fetched_at > 0 &&
@@ -927,6 +952,7 @@ void AppService::openArtist(Artist artist, bool force_refresh) {
             active_artist_albums_next_url_.clear();
             snapshot_.active_albums_has_more = false;
         }
+        if (has_recent_artists) snapshot_.recent_artists = std::move(recent_artists);
         snapshot_.loading_view = !all_fresh;
         snapshot_.error.reset();
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -43,9 +44,11 @@ private:
     QTimer* debounce_timer_{nullptr};
 
     QWidget* artists_section_{nullptr};
+    QLabel* artists_title_{nullptr};
     QListWidget* artists_list_{nullptr};
 
     QWidget* albums_section_{nullptr};
+    QLabel* albums_title_{nullptr};
     QListWidget* albums_list_{nullptr};
 
     QWidget* tracks_section_{nullptr};

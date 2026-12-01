@@ -143,6 +143,37 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         emit searchResultsChanged();
     }
 
+    if (last_recent_albums_ != snap.recent_albums || last_recent_artists_ != snap.recent_artists) {
+        last_recent_albums_ = snap.recent_albums;
+        last_recent_artists_ = snap.recent_artists;
+
+        QVariantList albums_list;
+        albums_list.reserve(static_cast<int>(snap.recent_albums.size()));
+        for (const auto& a : snap.recent_albums) {
+            albums_list.append(
+                QVariantMap{{"id", QString::fromStdString(a.id)},
+                            {"uri", QString::fromStdString(a.uri)},
+                            {"name", QString::fromStdString(a.name)},
+                            {"artist", QString::fromStdString(a.artist)},
+                            {"artUrl", QString::fromStdString(a.art_url)},
+                            {"releaseDate", QString::fromStdString(a.release_date)},
+                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+        }
+
+        QVariantList artists_list;
+        artists_list.reserve(static_cast<int>(snap.recent_artists.size()));
+        for (const auto& ar : snap.recent_artists) {
+            artists_list.append(QVariantMap{{"id", QString::fromStdString(ar.id)},
+                                            {"uri", QString::fromStdString(ar.uri)},
+                                            {"name", QString::fromStdString(ar.name)},
+                                            {"imageUrl", QString::fromStdString(ar.image_url)}});
+        }
+
+        recent_albums_ = std::move(albums_list);
+        recent_artists_ = std::move(artists_list);
+        emit recentCachedChanged();
+    }
+
     bool active_view_changed = false;
     if (last_active_albums_ != snap.active_albums) {
         last_active_albums_ = snap.active_albums;

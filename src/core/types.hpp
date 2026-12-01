@@ -98,6 +98,8 @@ struct StateSnapshot {
     std::vector<Playlist> playlists{};
     std::vector<std::string> liked_track_ids{};
     std::vector<Track> recent_tracks{};
+    std::vector<Artist> recent_artists{};
+    std::vector<Album> recent_albums{};
     std::vector<Album> saved_albums{};
     std::vector<Artist> followed_artists{};
     std::vector<Track> active_tracks{};
