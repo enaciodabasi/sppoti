@@ -35,6 +35,8 @@ public:
     }
 
     void play(std::vector<Track> tracks, size_t start_index = 0);
+    void restore_paused(std::vector<Track> tracks, size_t start_index, uint32_t position_ms,
+                        bool shuffle, RepeatMode repeat);
     void pause() { set_playing(false); }
     void resume() { set_playing(true); }
     void toggle_play_pause();

@@ -119,14 +119,14 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         QVariantList albums_list;
         albums_list.reserve(static_cast<int>(snap.search_results.albums.size()));
         for (const auto& a : snap.search_results.albums) {
-            albums_list.append(
-                QVariantMap{{"id", QString::fromStdString(a.id)},
-                            {"uri", QString::fromStdString(a.uri)},
-                            {"name", QString::fromStdString(a.name)},
-                            {"artist", QString::fromStdString(a.artist)},
-                            {"artUrl", QString::fromStdString(a.art_url)},
-                            {"releaseDate", QString::fromStdString(a.release_date)},
-                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+            albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
+                                           {"uri", QString::fromStdString(a.uri)},
+                                           {"name", QString::fromStdString(a.name)},
+                                           {"artist", QString::fromStdString(a.artist)},
+                                           {"artUrl", QString::fromStdString(a.art_url)},
+                                           {"releaseDate", QString::fromStdString(a.release_date)},
+                                           {"totalTracks", static_cast<qulonglong>(a.total_tracks)},
+                                           {"albumType", QString::fromStdString(a.album_type)}});
         }
 
         QVariantList artists_list;
@@ -150,14 +150,14 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
         QVariantList albums_list;
         albums_list.reserve(static_cast<int>(snap.recent_albums.size()));
         for (const auto& a : snap.recent_albums) {
-            albums_list.append(
-                QVariantMap{{"id", QString::fromStdString(a.id)},
-                            {"uri", QString::fromStdString(a.uri)},
-                            {"name", QString::fromStdString(a.name)},
-                            {"artist", QString::fromStdString(a.artist)},
-                            {"artUrl", QString::fromStdString(a.art_url)},
-                            {"releaseDate", QString::fromStdString(a.release_date)},
-                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+            albums_list.append(QVariantMap{{"id", QString::fromStdString(a.id)},
+                                           {"uri", QString::fromStdString(a.uri)},
+                                           {"name", QString::fromStdString(a.name)},
+                                           {"artist", QString::fromStdString(a.artist)},
+                                           {"artUrl", QString::fromStdString(a.art_url)},
+                                           {"releaseDate", QString::fromStdString(a.release_date)},
+                                           {"totalTracks", static_cast<qulonglong>(a.total_tracks)},
+                                           {"albumType", QString::fromStdString(a.album_type)}});
         }
 
         QVariantList artists_list;
@@ -187,7 +187,8 @@ void LibraryBridge::applySnapshot(const sppoti::core::StateSnapshot& snap) {
                             {"artist", QString::fromStdString(a.artist)},
                             {"artUrl", QString::fromStdString(a.art_url)},
                             {"releaseDate", QString::fromStdString(a.release_date)},
-                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)}});
+                            {"totalTracks", static_cast<qulonglong>(a.total_tracks)},
+                            {"albumType", QString::fromStdString(a.album_type)}});
         }
         active_albums_ = std::move(active_albums_list);
         active_view_changed = true;
@@ -223,6 +224,7 @@ void LibraryBridge::openAlbum(const QVariantMap& album) {
     a.art_url = album.value("artUrl").toString().toStdString();
     a.release_date = album.value("releaseDate").toString().toStdString();
     a.total_tracks = album.value("totalTracks").toUInt();
+    a.album_type = album.value("albumType").toString().toStdString();
     app_service_->openAlbum(std::move(a));
 }
 

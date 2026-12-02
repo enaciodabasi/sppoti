@@ -20,6 +20,26 @@ void PlaybackController::play(std::vector<Track> tracks, size_t start_index) {
     }
     notify_locked(l);
 }
+void PlaybackController::restore_paused(std::vector<Track> tracks, size_t start_index,
+                                        uint32_t position_ms, bool shuffle, RepeatMode repeat) {
+    std::unique_lock l(mutex_);
+    queue_.shuffle = shuffle;
+    queue_.repeat = repeat;
+    original_order_ = tracks;
+    queue_.items = std::move(tracks);
+    if (queue_.items.empty()) {
+        queue_.current_index.reset();
+        playback_.status = Stopped;
+        playback_.position_ms = 0;
+        playback_.current_track.reset();
+    } else {
+        queue_.current_index = start_index < queue_.items.size() ? start_index : 0;
+        playback_.current_track = queue_.items[*queue_.current_index];
+        playback_.position_ms = std::min(position_ms, playback_.current_track->duration_ms);
+        playback_.status = Paused;
+    }
+    notify_locked(l);
+}
 void PlaybackController::set_playing_locked(bool playing) {
     if (!playing && (playback_.status == Playing || playback_.status == Buffering))
         playback_.status = Paused;

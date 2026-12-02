@@ -86,6 +86,12 @@ public:
     Q_INVOKABLE void refreshActiveView() {
         if (app_service_) app_service_->refreshActiveView();
     }
+    Q_INVOKABLE void removeRecentArtist(const QString& id) {
+        if (app_service_ && !id.isEmpty()) app_service_->removeRecentArtist(id.toStdString());
+    }
+    Q_INVOKABLE void removeRecentAlbum(const QString& id) {
+        if (app_service_ && !id.isEmpty()) app_service_->removeRecentAlbum(id.toStdString());
+    }
     Q_INVOKABLE void playActiveView() {
         if (app_service_) app_service_->playActiveView();
     }

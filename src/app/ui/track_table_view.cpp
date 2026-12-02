@@ -263,6 +263,20 @@ TrackTableView::TrackTableView(LibraryBridge* library, PlayerBridge* player,
         "QPushButton:hover { background: #282828; }"));
     connect(backArtistBtn, &QPushButton::clicked, this, [this]() { setShowAllAlbums(false); });
     allBar->addWidget(backArtistBtn);
+
+    auto makeFilterBtn = [&](const QString& label, int mode) {
+        auto* btn = new QPushButton(label, all_albums_page_);
+        btn->setFixedHeight(24);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, mode]() { setAlbumFilter(mode); });
+        allBar->addWidget(btn);
+        return btn;
+    };
+    filter_all_btn_ = makeFilterBtn(QStringLiteral("All"), 0);
+    filter_albums_btn_ = makeFilterBtn(QStringLiteral("Albums"), 1);
+    filter_singles_btn_ = makeFilterBtn(QStringLiteral("Singles"), 2);
+    setAlbumFilter(0);
+
     allBar->addStretch();
 
     all_albums_count_ = new QLabel(all_albums_page_);
@@ -577,6 +591,7 @@ void TrackTableView::syncActiveView() {
     if (viewChanged) {
         last_active_view_key_ = viewKey;
         show_all_albums_ = false;
+        setAlbumFilter(0);
         clearFilter();
     }
 
@@ -612,25 +627,49 @@ void TrackTableView::updateBannerArt() {
     }
 }
 
+void TrackTableView::setAlbumFilter(int filter) {
+    album_filter_ = filter;
+    const QString activeStyle = QStringLiteral(
+        "QPushButton { background: #FFFFFF; color: #000000; border: none; border-radius: 12px; "
+        "padding: 0 11px; font-size: 11px; font-weight: 700; }");
+    const QString idleStyle = QStringLiteral(
+        "QPushButton { background: #242424; color: #FFFFFF; border: none; border-radius: 12px; "
+        "padding: 0 11px; font-size: 11px; font-weight: 600; }"
+        "QPushButton:hover { background: #2F2F2F; }");
+    if (filter_all_btn_) filter_all_btn_->setStyleSheet(filter == 0 ? activeStyle : idleStyle);
+    if (filter_albums_btn_)
+        filter_albums_btn_->setStyleSheet(filter == 1 ? activeStyle : idleStyle);
+    if (filter_singles_btn_)
+        filter_singles_btn_->setStyleSheet(filter == 2 ? activeStyle : idleStyle);
+    rebuildAlbumViews();
+}
+
 void TrackTableView::rebuildAlbumViews() {
+    if (!albums_shelf_list_ || !all_albums_grid_ || !all_albums_count_) return;
     albums_shelf_list_->clear();
     all_albums_grid_->clear();
     if (!library_) return;
 
+    constexpr int kMaxShelfAlbums = 15;
     const QVariantList albums = library_->activeAlbums();
     const bool hasMore = library_->activeAlbumsHasMore();
     const QString suffix = hasMore ? QStringLiteral("+") : QString{};
     albums_shelf_title_->setText(QStringLiteral("Albums (%1%2)").arg(albums.size()).arg(suffix));
-    all_albums_count_->setText(QStringLiteral("%1%2 albums").arg(albums.size()).arg(suffix));
     if (load_more_albums_btn_) {
         load_more_albums_btn_->setVisible(hasMore && !library_->loadingView());
     }
 
+    int shelfCount = 0;
+    int gridCount = 0;
     for (const auto& entry : albums) {
         const QVariantMap map = entry.toMap();
         const QString name = map.value(QStringLiteral("name")).toString();
         const QString year = map.value(QStringLiteral("releaseDate")).toString().left(4);
         const QString artUrl = map.value(QStringLiteral("artUrl")).toString();
+        const QString albumType = map.value(QStringLiteral("albumType")).toString().toLower();
+        const int totalTracks = map.value(QStringLiteral("totalTracks")).toInt();
+        const bool isSingle = (albumType == QStringLiteral("single")) ||
+                              (albumType.isEmpty() && totalTracks > 0 && totalTracks <= 3);
         const QString label = year.isEmpty() ? name : QStringLiteral("%1\n%2").arg(name, year);
 
         auto addCard = [&](QListWidget* target, int px) {
@@ -647,9 +686,18 @@ void TrackTableView::rebuildAlbumViews() {
             item->setData(Qt::UserRole + 1, artUrl);
             item->setSizeHint(QSize(px + 20, px + 50));
         };
-        addCard(albums_shelf_list_, 114);
-        addCard(all_albums_grid_, 120);
+        if (shelfCount < kMaxShelfAlbums) {
+            addCard(albums_shelf_list_, 114);
+            ++shelfCount;
+        }
+        const bool matchesFilter = (album_filter_ == 0) || (album_filter_ == 1 && !isSingle) ||
+                                   (album_filter_ == 2 && isSingle);
+        if (matchesFilter) {
+            addCard(all_albums_grid_, 120);
+            ++gridCount;
+        }
     }
+    all_albums_count_->setText(QStringLiteral("%1%2 albums").arg(gridCount).arg(suffix));
 }
 
 }  // namespace sppoti::app

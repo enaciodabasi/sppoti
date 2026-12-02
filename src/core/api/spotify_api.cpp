@@ -102,6 +102,8 @@ Album parse_album(const nlohmann::json& alb_json) {
     a.total_tracks = get_uint32(alb_json, "total_tracks");
     a.artist = extract_artist_name(alb_json);
     a.art_url = extract_image_url(alb_json);
+    a.album_type = get_string(alb_json, "album_group");
+    if (a.album_type.empty()) a.album_type = get_string(alb_json, "album_type");
     return a;
 }
 

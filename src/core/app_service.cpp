@@ -1,8 +1,10 @@
 #include "core/app_service.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <span>
 #include <utility>
 
@@ -127,6 +129,7 @@ AppService::AppService(AppServiceDeps deps)
         if (auto ralb = db_->load_recent_cached_albums(15); ralb) {
             snapshot_.recent_albums = std::move(*ralb);
         }
+        restore_playback_session();
     }
     snapshot_.active_title = "Liked Songs";
     snapshot_.active_kind = "liked";
@@ -162,6 +165,7 @@ AppService::AppService(AppServiceDeps deps)
 AppService::~AppService() { shutdown(); }
 
 void AppService::shutdown() {
+    save_playback_session();
     if (http_client_) http_client_->cancel();
     if (spotify_api_) spotify_api_->cancel();
     if (oauth_) oauth_->cancel();
@@ -257,6 +261,7 @@ void AppService::handle_playback_transition(Action&& act) {
     PlaybackStatus status = PlaybackStatus::Stopped;
     {
         std::lock_guard lock(mutex_);
+        session_track_needs_start_ = false;
         act();
         update_playback_locked();
         status = snapshot_.playback.status;
@@ -345,15 +350,29 @@ void AppService::playActiveView() {
 
 void AppService::togglePlayPause() {
     PlaybackStatus status = PlaybackStatus::Stopped;
+    std::string start_uri;
+    uint32_t start_pos_ms = 0;
     {
         std::lock_guard lock(mutex_);
         playback_controller_.toggle_play_pause();
         update_playback_locked();
         status = snapshot_.playback.status;
+        if (status == PlaybackStatus::Playing && session_track_needs_start_ &&
+            snapshot_.playback.current_track) {
+            start_uri = snapshot_.playback.current_track->uri;
+            start_pos_ms = snapshot_.playback.position_ms;
+            session_track_needs_start_ = false;
+        }
     }
     if (playback_backend_) {
-        if (status == PlaybackStatus::Playing) playback_backend_->resume();
-        if (status == PlaybackStatus::Paused) playback_backend_->pause();
+        if (!start_uri.empty()) {
+            playback_backend_->play(start_uri);
+            if (start_pos_ms > 0) playback_backend_->seek_ms(start_pos_ms);
+        } else if (status == PlaybackStatus::Playing) {
+            playback_backend_->resume();
+        } else if (status == PlaybackStatus::Paused) {
+            playback_backend_->pause();
+        }
     }
     notify_observers();
 }
@@ -1094,27 +1113,201 @@ void AppService::refreshActiveView() {
     }
 }
 
+void AppService::removeRecentArtist(std::string artist_id) {
+    if (artist_id.empty() || !db_) return;
+    (void)db_->invalidate_artist_cache(artist_id);
+    if (auto ra = db_->load_recent_cached_artists(15); ra) {
+        {
+            std::lock_guard lock(mutex_);
+            snapshot_.recent_artists = std::move(*ra);
+        }
+        notify_observers();
+    }
+}
+
+void AppService::removeRecentAlbum(std::string album_id) {
+    if (album_id.empty() || !db_) return;
+    (void)db_->invalidate_album_cache(album_id);
+    if (auto ra = db_->load_recent_cached_albums(15); ra) {
+        {
+            std::lock_guard lock(mutex_);
+            snapshot_.recent_albums = std::move(*ra);
+        }
+        notify_observers();
+    }
+}
+
+void AppService::save_playback_session() {
+    if (!db_) return;
+    nlohmann::json j;
+    {
+        std::lock_guard lock(mutex_);
+        if (session_saved_) return;
+        session_saved_ = true;
+        j["volume"] = volume_;
+        j["muted"] = muted_;
+        j["shuffle"] = snapshot_.queue.shuffle;
+        j["repeat"] = static_cast<int>(snapshot_.queue.repeat);
+        j["position_ms"] = snapshot_.playback.position_ms;
+        if (snapshot_.queue.current_index) {
+            j["current_index"] = *snapshot_.queue.current_index;
+        }
+        nlohmann::json items = nlohmann::json::array();
+        const size_t cap = std::min<size_t>(snapshot_.queue.items.size(), 100);
+        for (size_t i = 0; i < cap; ++i) {
+            const auto& t = snapshot_.queue.items[i];
+            items.push_back({{"id", t.id},
+                             {"uri", t.uri},
+                             {"title", t.title},
+                             {"artist", t.artist},
+                             {"album", t.album},
+                             {"art_url", t.art_url},
+                             {"duration_ms", t.duration_ms},
+                             {"album_id", t.album_id},
+                             {"artist_id", t.artist_id}});
+        }
+        j["items"] = std::move(items);
+    }
+    (void)db_->set_meta("playback_session", j.dump());
+}
+
+void AppService::restore_playback_session() {
+    if (!db_) return;
+    auto raw = db_->get_meta("playback_session");
+    if (!raw || !*raw || (*raw)->empty()) return;
+    try {
+        auto j = nlohmann::json::parse(**raw);
+        if (j.contains("volume") && j["volume"].is_number()) {
+            volume_ = std::clamp(j["volume"].get<float>(), 0.0f, 1.0f);
+        }
+        if (j.contains("muted") && j["muted"].is_boolean()) {
+            muted_ = j["muted"].get<bool>();
+        }
+        if (playback_backend_) {
+            playback_backend_->set_volume(volume_);
+            playback_backend_->set_muted(muted_);
+        }
+        const bool shuffle = j.value("shuffle", false);
+        const int rep_raw = j.value("repeat", 0);
+        const RepeatMode repeat =
+            (rep_raw >= 0 && rep_raw <= 2) ? static_cast<RepeatMode>(rep_raw) : RepeatMode::Off;
+        const uint32_t pos_ms = j.value("position_ms", 0u);
+        std::vector<Track> items;
+        if (j.contains("items") && j["items"].is_array()) {
+            for (const auto& it : j["items"]) {
+                if (!it.is_object()) continue;
+                Track t;
+                t.id = it.value("id", "");
+                t.uri = it.value("uri", "");
+                t.title = it.value("title", "");
+                t.artist = it.value("artist", "");
+                t.album = it.value("album", "");
+                t.art_url = it.value("art_url", "");
+                t.duration_ms = it.value("duration_ms", 0u);
+                t.album_id = it.value("album_id", "");
+                t.artist_id = it.value("artist_id", "");
+                if (!t.uri.empty()) items.push_back(std::move(t));
+            }
+        }
+        if (!items.empty()) {
+            const size_t idx = j.value("current_index", size_t{0});
+            playback_controller_.restore_paused(std::move(items), idx, pos_ms, shuffle, repeat);
+            session_track_needs_start_ = true;
+        } else {
+            playback_controller_.set_shuffle(shuffle);
+            playback_controller_.set_repeat(repeat);
+        }
+        update_playback_locked();
+    } catch (...) {
+    }
+}
+
 void AppService::search(std::string query) {
     const auto first = query.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) {
         {
             std::lock_guard lock(mutex_);
+            latest_search_query_.clear();
             snapshot_.search_results = {};
         }
         notify_observers();
         return;
     }
-    enqueue_task([this, q = std::move(query)]() {
+    const auto last = query.find_last_not_of(" \t\r\n");
+    std::string trimmed = query.substr(first, last - first + 1);
+    std::string norm_q = trimmed;
+    std::transform(norm_q.begin(), norm_q.end(), norm_q.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    constexpr int64_t kSearchCacheTtlSec = 15 * 60;
+    constexpr size_t kMaxSearchCacheEntries = 25;
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    // 1. Check short-TTL in-memory search cache
+    bool cache_hit = false;
+    {
+        std::lock_guard lock(mutex_);
+        latest_search_query_ = norm_q;
+        auto it = std::find_if(search_cache_.begin(), search_cache_.end(),
+                               [&](const auto& e) { return e.first == norm_q; });
+        if (it != search_cache_.end() && (now - it->second.fetched_at) < kSearchCacheTtlSec) {
+            snapshot_.search_results = it->second.results;
+            snapshot_.error.reset();
+            auto entry = std::move(*it);
+            search_cache_.erase(it);
+            search_cache_.push_back(std::move(entry));
+            cache_hit = true;
+        }
+    }
+    if (cache_hit) {
+        notify_observers();
+        return;
+    }
+
+    // 2. Instant local SQLite FTS results while remote search is in flight
+    bool has_local = false;
+    if (db_) {
+        if (auto local = db_->search_tracks_fts(trimmed, 20); local && !local->empty()) {
+            has_local = true;
+            {
+                std::lock_guard lock(mutex_);
+                if (latest_search_query_ == norm_q) {
+                    snapshot_.search_results = {};
+                    snapshot_.search_results.tracks = std::move(*local);
+                }
+            }
+            notify_observers();
+        }
+    }
+
+    enqueue_task([this, q = std::move(trimmed), norm_q = std::move(norm_q), has_local]() {
         if (!spotify_api_) return;
         auto res = spotify_api_->search(q);
-        if (!res) return set_error(res.error(), [this, q]() { search(q); });
+        if (!res) {
+            if (!has_local) return set_error(res.error(), [this, q]() { search(q); });
+            return;
+        }
 
+        const int64_t fetched_now = std::chrono::duration_cast<std::chrono::seconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count();
+        bool still_latest = false;
         {
             std::lock_guard lock(mutex_);
-            snapshot_.search_results = std::move(*res);
-            snapshot_.error.reset();
+            std::erase_if(search_cache_, [&](const auto& e) { return e.first == norm_q; });
+            if (search_cache_.size() >= kMaxSearchCacheEntries) {
+                search_cache_.erase(search_cache_.begin());
+            }
+            search_cache_.push_back({norm_q, SearchCacheEntry{*res, fetched_now}});
+            if (latest_search_query_ == norm_q) {
+                snapshot_.search_results = std::move(*res);
+                snapshot_.error.reset();
+                still_latest = true;
+            }
         }
-        notify_observers();
+        if (still_latest) notify_observers();
     });
 }
 

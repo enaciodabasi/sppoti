@@ -56,6 +56,7 @@ private:
     void syncActiveView();
     void updateBannerArt();
     void rebuildAlbumViews();
+    void setAlbumFilter(int filter);
     void setShowAllAlbums(bool show);
     void updatePlayButtonVisibility();
 
@@ -64,6 +65,7 @@ private:
     ArtImageLoader* art_loader_{nullptr};
 
     bool show_all_albums_{false};
+    int album_filter_{0};  // 0=All, 1=Albums, 2=Singles
     QString current_banner_art_{};
     QString active_playlist_id_{};
     QString last_active_view_key_{};
@@ -87,6 +89,9 @@ private:
 
     QWidget* all_albums_page_{nullptr};
     QLabel* all_albums_count_{nullptr};
+    QPushButton* filter_all_btn_{nullptr};
+    QPushButton* filter_albums_btn_{nullptr};
+    QPushButton* filter_singles_btn_{nullptr};
     QPushButton* load_more_albums_btn_{nullptr};
     QListWidget* all_albums_grid_{nullptr};
 

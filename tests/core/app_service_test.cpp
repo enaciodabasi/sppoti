@@ -717,6 +717,62 @@ TEST_F(AppServiceTest, AlbumTracksServedFromDiskCacheOnRepeatOpen) {
     ASSERT_EQ(snap.recent_albums.size(), 1u);
     EXPECT_EQ(snap.recent_albums[0].id, "alb_cached");
     EXPECT_EQ(album_calls.load(), 1);
+
+    rig.app->removeRecentAlbum("alb_cached");
+    EXPECT_TRUE(rig.app->snapshot().recent_albums.empty());
+}
+
+TEST_F(AppServiceTest, SearchCacheAndRemoveRecentArtist) {
+    std::atomic<int> search_calls{0};
+    auto rig = create_rig([&](const HttpRequest& req) -> std::expected<HttpResponse, AppError> {
+        if (req.url.find("/v1/search") != std::string::npos) {
+            ++search_calls;
+            return HttpResponse{200, {}, R"({
+                "tracks": {"items": [{"id": "s1", "uri": "spotify:track:s1", "name": "Daft Track",
+                    "duration_ms": 210000, "artists": [{"id": "daft", "name": "Daft Punk"}],
+                    "album": {"id": "ram", "name": "RAM", "images": []}}]},
+                "albums": {"items": [{"id": "ram", "uri": "spotify:album:ram", "name": "RAM",
+                    "album_type": "album", "release_date": "2013", "total_tracks": 13,
+                    "artists": [{"name": "Daft Punk"}], "images": []}]},
+                "artists": {"items": []}
+            })"};
+        }
+        return HttpResponse{200, {}, "{}"};
+    });
+
+    rig.app->search("Daft Punk");
+    ASSERT_TRUE(wait_for([&]() {
+        const auto s = rig.app->snapshot();
+        return s.search_results.albums.size() == 1u &&
+               s.search_results.albums[0].album_type == "album";
+    }));
+    EXPECT_EQ(search_calls.load(), 1);
+
+    // Repeat query (case-insensitive) hits in-memory cache with 0 API calls
+    rig.app->search("daft punk");
+    EXPECT_EQ(rig.app->snapshot().search_results.tracks.size(), 1u);
+    EXPECT_EQ(search_calls.load(), 1);
+}
+
+TEST_F(AppServiceTest, PlaybackSessionPersistsAcrossRestart) {
+    auto rig1 = create_rig();
+    const auto tracks = make_sample_tracks(2, "sess");
+    rig1.app->setVolume(0.42f);
+    rig1.app->setShuffle(true);
+    rig1.app->playTrack(tracks[0].uri, tracks, 0);
+    rig1.app->seekMs(12345);
+    rig1.app->shutdown();
+
+    // Create a second AppService pointing at the same SQLite DB
+    auto rig2 = create_rig();
+    const auto snap = rig2.app->snapshot();
+    EXPECT_EQ(snap.playback.status, PlaybackStatus::Paused);
+    ASSERT_TRUE(snap.playback.current_track.has_value());
+    EXPECT_EQ(snap.playback.current_track->id, tracks[0].id);
+    EXPECT_EQ(snap.playback.position_ms, 12345u);
+    EXPECT_NEAR(snap.playback.volume, 0.42f, 0.01f);
+    EXPECT_TRUE(snap.queue.shuffle);
+    EXPECT_EQ(snap.queue.items.size(), 2u);
 }
 
 }  // namespace

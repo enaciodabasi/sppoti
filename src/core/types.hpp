@@ -26,6 +26,7 @@ struct Artist {
 struct Album {
     std::string id{}, uri{}, name{}, artist{}, art_url{}, release_date{};
     uint32_t total_tracks{0};
+    std::string album_type{};
     bool operator==(const Album&) const = default;
 };
 

@@ -73,6 +73,8 @@ public:
     void openArtist(Artist artist, bool force_refresh = false);
     void loadAllArtistAlbums();
     void refreshActiveView();
+    void removeRecentArtist(std::string artist_id);
+    void removeRecentAlbum(std::string album_id);
     void search(std::string query);
     std::vector<Track> filterLocalTracks(std::string_view query, size_t limit = 100) const;
 
@@ -112,6 +114,13 @@ private:
     template <typename Action>
     void handle_playback_transition(Action&& act);
     std::expected<void, AppError> do_sync_library();
+    void save_playback_session();
+    void restore_playback_session();
+
+    struct SearchCacheEntry {
+        SearchResults results{};
+        int64_t fetched_at{0};
+    };
 
     std::filesystem::path db_path_, cache_dir_;
     std::shared_ptr<IHttpClient> http_client_;
@@ -132,6 +141,10 @@ private:
     std::optional<Album> active_album_{};
     std::string active_artist_albums_next_url_{};
     bool active_artist_albums_loading_{false};
+    std::string latest_search_query_{};
+    std::vector<std::pair<std::string, SearchCacheEntry>> search_cache_{};
+    bool session_track_needs_start_{false};
+    bool session_saved_{false};
 
     mutable std::mutex mutex_;
     StateSnapshot snapshot_;

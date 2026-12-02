@@ -302,6 +302,10 @@ void MainWindow::setupShortcuts() {
         if (isTextInputActive()) return;
         toggleLyricsView();
     });
+    addShortcut(QStringLiteral("Ctrl+L"), [this]() { toggleLyricsView(); });
+    addShortcut(QStringLiteral("F5"), [this]() {
+        if (library_) library_->refreshActiveView();
+    });
     addShortcut(QStringLiteral("Ctrl+Q"), [this]() {
         quitting_ = true;
         saveUiState();

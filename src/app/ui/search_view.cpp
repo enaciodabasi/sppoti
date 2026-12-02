@@ -260,6 +260,36 @@ SearchView::SearchView(LibraryBridge* library, PlayerBridge* player, ArtImageLoa
         emit albumOpened(data);
     });
 
+    artists_list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(artists_list_, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+                if (!search_input_->text().trimmed().isEmpty() || !library_) return;
+                auto* item = artists_list_->itemAt(pos);
+                if (!item) return;
+                const QString id = item->data(Qt::UserRole).toMap().value("id").toString();
+                if (id.isEmpty()) return;
+                QMenu menu(this);
+                auto* removeAct = menu.addAction(QStringLiteral("Remove from recent"));
+                if (menu.exec(artists_list_->viewport()->mapToGlobal(pos)) == removeAct) {
+                    library_->removeRecentArtist(id);
+                }
+            });
+
+    albums_list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(albums_list_, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+                if (!search_input_->text().trimmed().isEmpty() || !library_) return;
+                auto* item = albums_list_->itemAt(pos);
+                if (!item) return;
+                const QString id = item->data(Qt::UserRole).toMap().value("id").toString();
+                if (id.isEmpty()) return;
+                QMenu menu(this);
+                auto* removeAct = menu.addAction(QStringLiteral("Remove from recent"));
+                if (menu.exec(albums_list_->viewport()->mapToGlobal(pos)) == removeAct) {
+                    library_->removeRecentAlbum(id);
+                }
+            });
+
     if (library_) {
         auto* model = qobject_cast<QAbstractItemModel*>(library_->searchResultsModel());
         tracks_list_->setModel(model);
